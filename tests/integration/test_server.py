@@ -78,7 +78,7 @@ def _run_server_background(
             configure_logging(config)
             worker = Worker(config, app, sock, worker_id=0)
             async with run_lifespan(app, config):
-                srv = await asyncio.start_server(worker._handle_connection, sock=sock)
+                srv = await worker._listen()
                 while not stop_event.is_set():
                     await asyncio.sleep(0.05)
                 srv.close()

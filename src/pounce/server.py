@@ -431,11 +431,7 @@ class Server:
                     ),
                 )
 
-            server = await asyncio.start_server(
-                worker._handle_connection,
-                sock=sock,
-                ssl=self._ssl_context,
-            )
+            server = await worker._listen()
 
             h3_task: asyncio.Task[None] | None = None
             if udp_sock is not None:
