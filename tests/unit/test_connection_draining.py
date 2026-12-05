@@ -95,7 +95,7 @@ class TestConnectionDraining:
         writer.wait_closed = AsyncMock()
 
         # Try to handle a connection while draining
-        await worker._handle_connection(reader, writer)
+        await worker._handle_connection(reader, writer, peer_disconnected=asyncio.Event())
 
         # Verify 503 response was sent
         assert writer.write.called
@@ -160,7 +160,7 @@ class TestConnectionDraining:
         # Note: This will fail during HTTP parsing, but that's OK for this test
         # We're just checking it doesn't reject immediately due to draining
         with contextlib.suppress(Exception):
-            await worker._handle_connection(reader, writer)
+            await worker._handle_connection(reader, writer, peer_disconnected=asyncio.Event())
 
         # Verify it didn't send a 503 shutdown response
         if writer.write.called:
@@ -207,7 +207,9 @@ class TestConnectionDraining:
 
         writer.wait_closed = AsyncMock(side_effect=wait_closed)
 
-        connection_task = asyncio.create_task(worker._handle_connection(reader, writer))
+        connection_task = asyncio.create_task(
+            worker._handle_connection(reader, writer, peer_disconnected=asyncio.Event())
+        )
         await asyncio.wait_for(close_started.wait(), timeout=1.0)
 
         assert worker._active_connections == 1
@@ -246,7 +248,7 @@ class TestConnectionDraining:
             "pounce.worker.drain_with_timeout",
             new=AsyncMock(side_effect=OSError("client reset")),
         ):
-            await worker._handle_connection(reader, writer)
+            await worker._handle_connection(reader, writer, peer_disconnected=asyncio.Event())
 
         writer.close.assert_called_once_with()
         writer.wait_closed.assert_awaited_once_with()
@@ -283,10 +285,7 @@ class TestConnectionDraining:
         worker._draining = True
         shutdown_event.set()
 
-        with patch(
-            "pounce.worker.asyncio.start_server",
-            new=AsyncMock(return_value=RecordingServer()),
-        ):
+        with patch.object(Worker, "_listen", new=AsyncMock(return_value=RecordingServer())):
             await worker._serve()
 
         assert calls[:2] == ["close", "wait_closed"]
@@ -302,7 +301,7 @@ class TestConnectionDraining:
         async def simple_app(scope, receive, send):
             pass
 
-        async def handled_connection(self, reader, writer) -> None:
+        async def handled_connection(self, reader, writer, *, peer_disconnected) -> None:
             pass
 
         worker = Worker(
@@ -325,7 +324,7 @@ class TestConnectionDraining:
         writer.wait_closed = AsyncMock(side_effect=wait_closed)
 
         with patch.object(Worker, "_handle_connection", new=handled_connection):
-            worker._start_connection(reader, writer)
+            worker._start_connection(reader, writer, peer_disconnected=asyncio.Event())
             await asyncio.wait_for(detach_started.wait(), timeout=1.0)
 
             assert len(worker._connection_tasks) == 1
@@ -431,7 +430,7 @@ class TestConnectionDraining:
         writer.wait_closed = AsyncMock()
 
         # Handle connection
-        await worker._handle_connection(reader, writer)
+        await worker._handle_connection(reader, writer, peer_disconnected=asyncio.Event())
 
         # Should get shutdown message (draining check first)
         assert writer.write.called
