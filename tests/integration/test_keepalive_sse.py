@@ -17,6 +17,7 @@ _LAST_EVENT = b"data: last\n\n"
 _TIMEOUT = 3.0
 
 
+@pytest.mark.issue(327)
 def test_keepalive_css_followed_by_sse(monkeypatch: pytest.MonkeyPatch) -> None:
     finish_css = asyncio.Event()
     feed_data = asyncio.StreamReader.feed_data
