@@ -11,6 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.9.3] — 2026-12-05
+
+### Changed
+
+- Document the fork-safety contract for GIL-build process workers: application
+  state created before worker startup must be safe to inherit, while
+  process-local clients, executors, and synchronization state belong in
+  `pounce.worker.startup`. The public guidance now names `workers=1` and Python
+  3.14t thread workers as alternatives; no process start method changed. ([#306](https://github.com/lbliii/pounce/issues/306))
+- PyPI Trusted Publishing keeps ``PYTHON_GIL=0`` on free-threaded build jobs
+  only, never on the ``pypa/gh-action-pypi-publish`` upload job.
+
+### Fixed
+
+- Fixed an intermittent stall when a client reused an async HTTP/1.1 connection
+  while the previous ASGI request was finishing. The next request now reaches
+  the application even when it arrives during post-response cleanup. ([#327](https://github.com/lbliii/pounce/issues/327))
+
+
 ## [0.9.2] — 2026-07-13
 
 ### Fixed
