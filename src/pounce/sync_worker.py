@@ -1126,36 +1126,45 @@ class SyncWorker:
         sent_100 = False
         awaiting_body = False
 
+        # A pipelined follow-up may already be complete in the bytes carried
+        # over from the previous call. Parse those before recv, or the worker
+        # blocks on a socket the client will not write to until it gets this
+        # response.
+        parse_first = total > 0
+
         while True:
-            try:
-                n = conn.recv_into(mv[total:])
-            except TimeoutError:
-                self._recv_buf_len = 0
-                if awaiting_body:
-                    self._send_error(
-                        conn,
-                        408,
-                        "Request Timeout",
-                        code="POUNCE_TIMEOUT_REQUEST_BODY",
-                        hint=(
-                            "Increase request_timeout only for clients that "
-                            "legitimately upload slowly."
-                        ),
-                    )
-                return (None, b"")
-            except OSError:
-                # ConnectionError and TimeoutError are both OSError subclasses,
-                # so a single base-class handler covers a dropped/timed-out
-                # client without the parenless multi-type form (PEP 758) that
-                # the src code-quality guard forbids.
-                self._recv_buf_len = 0
-                return (None, b"")
+            if parse_first:
+                parse_first = False
+            else:
+                try:
+                    n = conn.recv_into(mv[total:])
+                except TimeoutError:
+                    self._recv_buf_len = 0
+                    if awaiting_body:
+                        self._send_error(
+                            conn,
+                            408,
+                            "Request Timeout",
+                            code="POUNCE_TIMEOUT_REQUEST_BODY",
+                            hint=(
+                                "Increase request_timeout only for clients that "
+                                "legitimately upload slowly."
+                            ),
+                        )
+                    return (None, b"")
+                except OSError:
+                    # ConnectionError and TimeoutError are both OSError subclasses,
+                    # so a single base-class handler covers a dropped/timed-out
+                    # client without the parenless multi-type form (PEP 758) that
+                    # the src code-quality guard forbids.
+                    self._recv_buf_len = 0
+                    return (None, b"")
 
-            if n <= 0:
-                self._recv_buf_len = 0
-                return (None, b"")
+                if n <= 0:
+                    self._recv_buf_len = 0
+                    return (None, b"")
 
-            total += n
+                total += n
             try:
                 request, body, consumed, chunked = _fast_parse(
                     mv,
