@@ -13,10 +13,10 @@ pounce serve --app examples.<name>:app
 ```
 
 A few examples (`production_server`, `metrics_monitoring`, `rate_limiting_demo`,
-`static_files`, `http3_prototype`, `programmatic_server`, `subinterpreter_server`,
-`railway_deploy`, `multi_tenant_app`) configure the server in code and can be
-launched with `python examples/<name>.py`. The run command in the index below is
-authoritative for each example.
+`static_files`, `http3_prototype`, `programmatic_server`, `embedded_server`,
+`subinterpreter_server`, `railway_deploy`, `multi_tenant_app`) configure the
+server in code and can be launched with `python examples/<name>.py`. The run
+command in the index below is authoritative for each example.
 
 Optional extras some examples need:
 
@@ -28,7 +28,7 @@ pip install bengal-chirp         # chirp framework example
 
 ## Index
 
-All 21 examples (excluding `__init__.py`) are listed below. The smoke tests in
+All 22 examples (excluding `__init__.py`) are listed below. The smoke tests in
 [`tests/integration/test_examples.py`](../tests/integration/test_examples.py)
 keep these run commands and endpoints honest.
 
@@ -39,6 +39,7 @@ keep these run commands and endpoints honest.
 | `hello.py` | The simplest ASGI app — start here. | `pounce serve --app examples.hello:app` | `GET /` → `Hello, World!` | none | production |
 | `factory_app.py` | App-factory pattern (`module:create_app()`). | `pounce serve --app examples.factory_app:create_app()` | `GET /` → `Hello from factory!` | none | production |
 | `programmatic_server.py` | Start/serve/shutdown the `pounce.Server` from code. | `python examples/programmatic_server.py` | `GET /` → greeting; self-shuts down after 3s | none | production |
+| `embedded_server.py` | In-process `pounce.embedded` server with a ready signal and `stop()`. | `python examples/embedded_server.py` | `GET /` → `Hello from embedded pounce!` | none | example |
 | `lifespan.py` | ASGI lifespan startup/shutdown with a thread-safe counter. | `pounce serve --app examples.lifespan:app` | `GET /` → `request #N` | none | production |
 | `lifespan_state.py` | Stores interpreter-safe values in lifespan `state`. | `pounce serve --app examples.lifespan_state:app` | `GET /` → `app_name` from state | none | production |
 

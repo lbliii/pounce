@@ -16,6 +16,10 @@ Usage::
 When pounce is installed, the ``pounce_server`` pytest fixture is auto-registered
 via the ``pytest11`` entry point.
 
+In-process hosts outside pytest should use :func:`pounce.embedded`. ``TestServer``
+keeps pytest defaults: HTTP/2 stays available, worker-startup failures are
+ignored, and a slow start raises a timeout error.
+
 """
 
 from __future__ import annotations
@@ -36,6 +40,10 @@ from pounce.server import Server
 
 class TestServer:
     """Run a real pounce server in a background thread for testing.
+
+    Non-test hosts that need a ready signal and ``stop()`` should use
+    :func:`pounce.embedded`. This helper keeps pytest defaults, including
+    ignored worker-startup failures and a timeout error when startup is slow.
 
     Args:
         app: ASGI application callable.

@@ -1,5 +1,9 @@
-"""Application display identity for Pounce startup output."""
+"""Application display identity for Pounce startup output.
 
+Quiet ``Server.run`` suppresses lifecycle banners through this module.
+"""
+
+import contextvars
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -273,3 +277,32 @@ def resolve_display_config(
         lines=lines,
         signage=signage_merged,
     )
+
+
+# Embedded hosts set this so lifecycle actions do not create the milo store.
+# Store construction imports Kida, and the store is process-global operator
+# state for Server.run banners. The default leaves rendering on.
+_render_suppressed: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "pounce_suppress_lifecycle_render",
+    default=False,
+)
+
+
+def suppress_lifecycle_render(enabled: bool) -> contextvars.Token[bool]:
+    """Skip lifecycle banner dispatch on this context.
+
+    ``Server.run`` uses this for the in-process embedded path. Dispatch would
+    create the process-global lifecycle store, which imports Kida. Quiet mode
+    keeps that store untouched and does not render templates.
+    """
+    return _render_suppressed.set(enabled)
+
+
+def reset_lifecycle_render(token: contextvars.Token[bool]) -> None:
+    """Restore lifecycle rendering after :func:`suppress_lifecycle_render`."""
+    _render_suppressed.reset(token)
+
+
+def lifecycle_render_suppressed() -> bool:
+    """Return whether this context should skip lifecycle banner dispatch."""
+    return _render_suppressed.get()

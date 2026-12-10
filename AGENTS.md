@@ -30,6 +30,7 @@
 | net | `src/pounce/net/AGENTS.md` |
 | plan | `plan/AGENTS.md` |
 | protocols | `src/pounce/protocols/AGENTS.md` |
+| pyinstaller | `src/pounce/_pyinstaller/AGENTS.md` |
 | root | `AGENTS.md` |
 | runtime | `src/pounce/AGENTS.md` |
 | site | `site/AGENTS.md` |

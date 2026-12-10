@@ -16,6 +16,11 @@ Or from the command line:
 
     pounce myapp:app --workers 4
 
+In-process hosts can wait until lifespan and worker startup are ready:
+
+    with pounce.embedded(app) as server:
+        print(server.url)
+
 Part of the Bengal ecosystem:
 
     pounce      ASGI server       (serves apps)
@@ -30,12 +35,17 @@ Part of the Bengal ecosystem:
 # PEP 703: Declare this module as free-threading safe
 _Py_mod_gil = 0
 
-try:
-    from importlib.metadata import version as _get_pkg_version
+from importlib.metadata import PackageNotFoundError  # noqa: E402
+from importlib.metadata import version as _get_pkg_version  # noqa: E402
 
+try:
     __version__ = _get_pkg_version("bengal-pounce")
-except Exception:  # Package not installed in editable/dist mode
-    __version__ = "0.0.0-dev"
+except PackageNotFoundError:
+    # Frozen bundles often omit dist-info unless the PyInstaller hook copied
+    # it. The shipped fallback matches pyproject.toml; tests keep them aligned.
+    from pounce.version import __version__ as _baked_version
+
+    __version__ = _baked_version
 
 from collections.abc import Callable  # noqa: E402
 from typing import Any, TypedDict, Unpack, overload  # noqa: E402
@@ -57,6 +67,10 @@ from pounce._static import StaticFiles, create_static_handler  # noqa: E402
 from pounce._types import ASGIApp, Receive, Scope, Send  # noqa: E402
 from pounce.config import ServerConfig  # noqa: E402
 from pounce.display import DisplayConfig  # noqa: E402
+
+# ASGIApp, Middleware, and Response are already bound. embedded.py imports
+# them from this package while this module is still initializing.
+from pounce.embedded import EmbeddedServer, embedded  # noqa: E402
 from pounce.lifecycle import (  # noqa: E402
     BufferedCollector,
     ClientDisconnected,
@@ -209,6 +223,7 @@ def run(app: str | ASGIApp, **kwargs: Any) -> None:
 __all__ = [
     "ASGIApp",
     "CORSMiddleware",
+    "EmbeddedServer",
     "LifespanError",
     "PounceError",
     "Receive",
@@ -221,5 +236,6 @@ __all__ = [
     "StaticFiles",
     "__version__",
     "create_static_handler",
+    "embedded",
     "run",
 ]

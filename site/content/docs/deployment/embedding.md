@@ -15,6 +15,12 @@ Frameworks can serve their ASGI app through `pounce.run()` or construct
 has a fused sync callable, a lifecycle collector, or its own CLI—but it creates
 an adapter contract that must stay aligned with Pounce.
 
+Desktop and tool hosts that need one in-process worker, a ready signal, and
+`stop()` should use [[docs/deployment/embedded|pounce.embedded]] instead of a
+private `Server` thread. Frameworks that block in `Server.run()` keep the
+adapter contract below, including startup banners and `POUNCE_APP_NAME`,
+`POUNCE_APP_TAGLINE`, `POUNCE_APP_VERSION`, and `POUNCE_SIGNAGE`.
+
 The goal is not to copy every `ServerConfig` field into a framework's public
 configuration. The goal is to make every production-critical difference an
 intentional, documented policy instead of an accidental Pounce default.
