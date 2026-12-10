@@ -623,9 +623,10 @@ class _H1ReadOwner:
             if self._abandon or self._response_is_complete():
                 self._note_body_finished()
                 return
-            if self._peer_disconnected.is_set() and not queued:
-                await self._apply_pump_status("eof", app_task)
-                return
+            # No early exit on peer_disconnected: a client that half-closes
+            # right after its body (or whose FIN arrives while the owner waits
+            # on the queue) still delivers every byte it sent. EOF is the read
+            # below returning b"" once h11 and the reader are both empty.
             if app_task.done() or self._body_done:
                 self._note_body_finished()
                 return
@@ -684,19 +685,19 @@ class _H1ReadOwner:
         assert self._queue is not None
         if app_task.done():
             return "app_done"
+        # Not raced against peer_disconnected: this event holds bytes the
+        # client sent before any FIN, so the app still gets them. The app
+        # finishing (or being cancelled) is what stops a blocked put.
         put_task: asyncio.Task[None] = asyncio.create_task(self._queue.put(event))
-        disc_task: asyncio.Task[bool] = asyncio.create_task(self._peer_disconnected.wait())
         try:
             done, _pending = await asyncio.wait(
-                {put_task, disc_task, app_task},
+                {put_task, app_task},
                 return_when=asyncio.FIRST_COMPLETED,
             )
         except asyncio.CancelledError:
             await _cancel_task(put_task)
-            await _cancel_task(disc_task)
             raise
         if put_task in done and not put_task.cancelled() and put_task.exception() is None:
-            await _cancel_task(disc_task)
             if event.more:
                 if count:
                     self._body_bytes += len(event.data)
@@ -706,9 +707,6 @@ class _H1ReadOwner:
                 self._body_done = True
             return "queued"
         await _cancel_task(put_task)
-        await _cancel_task(disc_task)
-        if self._peer_disconnected.is_set() and not app_task.done():
-            return "eof"
         return "app_done"
 
     async def _apply_pump_status(self, status: str, app_task: asyncio.Task[None]) -> None:
@@ -858,6 +856,18 @@ class _H1ReadOwner:
             self._proto.feed(data)
         self._set_phase(_H1CyclePhase.BODY_DRAINED)
         return not self._must_not_reuse()
+
+
+def _track_body_end(receive: Receive, body_consumed: asyncio.Event) -> Receive:
+    """Wrap ``receive`` so ``body_consumed`` is set after the last body event."""
+
+    async def tracked() -> dict[str, Any]:
+        message = await receive()
+        if message.get("type") == "http.request" and not message.get("more_body", False):
+            body_consumed.set()
+        return message
+
+    return tracked
 
 
 def _split_request(
@@ -1743,6 +1753,8 @@ class Worker:
         # The read owner fills an external queue when the body is still
         # arriving. This method does not read the socket. A body that
         # already ended is queued here so the first receive() returns it.
+        # A queue from the read owner means the body is still arriving.
+        streaming_body = body_queue is not None
         if body_queue is None and initial_body:
             body_queue = asyncio.Queue()
             for body_event in initial_body:
@@ -1752,10 +1764,18 @@ class Worker:
 
         if disconnect is None:
             disconnect = asyncio.Event()
+        body_consumed: asyncio.Event | None = None
         if body_queue is None:
             receive = create_disconnect_receive(disconnect)
         else:
             receive = create_receive_with_disconnect(body_queue, disconnect)
+            if streaming_body:
+                # A FIN can arrive while body bytes the client sent before it
+                # are still buffered or queued. Report the peer close only
+                # after the app has taken the final body event (#331), unless
+                # the read owner itself saw EOF and set disconnect.
+                body_consumed = asyncio.Event()
+                receive = _track_body_end(receive, body_consumed)
 
         def _prepare_headers(
             headers: list[tuple[bytes, bytes]],
@@ -1841,6 +1861,7 @@ class Worker:
                 disconnect,
                 peer_disconnected=peer_disconnected,
                 connection_id=connection_id,
+                body_consumed=body_consumed,
             )
         except Exception as e:
             # Record exception in span
@@ -1991,16 +2012,38 @@ class Worker:
         *,
         peer_disconnected: asyncio.Event,
         connection_id: int = 0,
+        body_consumed: asyncio.Event | None = None,
     ) -> None:
         """Run the ASGI app with concurrent client disconnect monitoring.
 
         Once the request body is complete, wait for the protocol's disconnect
         signal while the app runs. The connection loop retains all request bytes.
 
+        ``body_consumed`` is set when the app has received the final body
+        event of a body that was still arriving at dispatch. Until then a
+        peer close only counts once the read owner sets ``disconnect`` (it
+        has read every byte the client sent before EOF).
+
         """
 
         async def watch_peer_disconnect() -> None:
-            await peer_disconnected.wait()
+            if body_consumed is None:
+                await peer_disconnected.wait()
+            else:
+
+                async def _peer_closed_after_body() -> None:
+                    await peer_disconnected.wait()
+                    await body_consumed.wait()
+
+                waiters = [
+                    asyncio.create_task(_peer_closed_after_body()),
+                    asyncio.create_task(disconnect.wait()),
+                ]
+                try:
+                    await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for waiter in waiters:
+                        await _cancel_task(waiter)
             disconnect.set()
 
         app_task = asyncio.create_task(

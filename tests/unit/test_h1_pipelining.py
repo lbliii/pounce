@@ -663,3 +663,33 @@ def test_oversized_early_response_stops_later_pipelined_requests(
     assert b"close" in responses[-1].headers[b"connection"]
     assert writer.closed
     assert all(b"GET /later" not in response.body for response in responses)
+
+
+@pytest.mark.issue(342)
+@pytest.mark.asyncio
+async def test_half_close_after_body_still_delivers_the_whole_body() -> None:
+    """A FIN right behind the body is not a disconnect until the body is read.
+
+    ``peer_disconnected`` is already set (the protocol saw EOF) while body
+    chunks are still buffered in the reader. The app must receive all of
+    them and be able to answer.
+    """
+    body = b"h" * (3 * 65536 + 123)
+    reader = ScriptedReader()
+    reader.feed_data(_request("POST", "/upload", body))
+    reader.feed_eof()
+    writer = RecordingWriter()
+    peer_disconnected = asyncio.Event()
+    peer_disconnected.set()
+    config = ServerConfig(
+        compression=False,
+        header_timeout=_HEADER_TIMEOUT,
+        keep_alive_timeout=_HEADER_TIMEOUT,
+        access_log=False,
+    )
+    worker = Worker(config, _app, Mock())
+    await asyncio.wait_for(
+        worker._handle_connection(reader, writer, peer_disconnected=peer_disconnected),  # type: ignore[arg-type]
+        _RESPONSE_WAIT,
+    )
+    assert _bodies(writer.responses) == [f"POST /upload {len(body)}".encode()]
