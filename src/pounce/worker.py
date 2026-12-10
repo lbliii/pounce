@@ -27,8 +27,9 @@ import ssl
 import sys
 import threading
 import weakref
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any, cast
 
 import h11
@@ -82,6 +83,27 @@ from pounce.protocols._base import (
 from pounce.protocols.h1 import H1Protocol
 
 _DRAIN_HOOK_TIMEOUT = 1.0
+
+
+class _ConnectionProtocol(asyncio.StreamReaderProtocol):
+    """Observe peer closure without consuming the next HTTP request."""
+
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        on_connect: Callable[[asyncio.StreamReader, asyncio.StreamWriter], None],
+        peer_disconnected: asyncio.Event,
+    ) -> None:
+        super().__init__(reader, on_connect)
+        self._peer_disconnected = peer_disconnected
+
+    def eof_received(self) -> bool | None:
+        self._peer_disconnected.set()
+        return super().eof_received()
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        self._peer_disconnected.set()
+        super().connection_lost(exc)
 
 
 def _make_asyncio_server_wakeup_idempotent(server: asyncio.Server) -> None:
@@ -367,11 +389,7 @@ class Worker:
             executor.shutdown(wait=False, cancel_futures=True)
             return
 
-        server = await asyncio.start_server(
-            self._start_connection,
-            sock=self._sock,
-            ssl=self._ssl_context,
-        )
+        server = await self._listen()
         _make_asyncio_server_wakeup_idempotent(server)
         self._report_startup_status("serving")
 
@@ -615,13 +633,35 @@ class Worker:
         elif self._async_shutdown is not None and self._loop is not None:
             self._loop.call_soon_threadsafe(self._async_shutdown.set)
 
+    async def _listen(self) -> asyncio.Server:
+        """Accept streams with passive peer-disconnect notification."""
+
+        def connection_protocol() -> _ConnectionProtocol:
+            peer_disconnected = asyncio.Event()
+            return _ConnectionProtocol(
+                asyncio.StreamReader(),
+                partial(self._start_connection, peer_disconnected=peer_disconnected),
+                peer_disconnected,
+            )
+
+        loop = asyncio.get_running_loop()
+        return await loop.create_server(
+            connection_protocol,
+            sock=self._sock,
+            ssl=self._ssl_context,
+        )
+
     def _start_connection(
         self,
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
+        *,
+        peer_disconnected: asyncio.Event,
     ) -> None:
         """Retain an accepted connection task through transport detach."""
-        task = asyncio.create_task(self._run_connection(reader, writer))
+        task = asyncio.create_task(
+            self._run_connection(reader, writer, peer_disconnected=peer_disconnected)
+        )
         self._connection_tasks.add(task)
         task.add_done_callback(self._connection_tasks.discard)
 
@@ -629,10 +669,12 @@ class Worker:
         self,
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
+        *,
+        peer_disconnected: asyncio.Event,
     ) -> None:
         """Run one handler with unconditional writer ownership."""
         try:
-            await self._handle_connection(reader, writer)
+            await self._handle_connection(reader, writer, peer_disconnected=peer_disconnected)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -650,6 +692,8 @@ class Worker:
         self,
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
+        *,
+        peer_disconnected: asyncio.Event,
     ) -> None:
         """Handle a single TCP connection through request-response cycles.
 
@@ -863,6 +907,7 @@ class Worker:
                             client,
                             server,
                             client_str,
+                            peer_disconnected=peer_disconnected,
                             initial_body=initial_body,
                             connection_id=conn_id,
                             profile_ctx=profile_ctx,
@@ -1005,6 +1050,7 @@ class Worker:
         server: tuple[str, int],
         client_str: str,
         *,
+        peer_disconnected: asyncio.Event,
         initial_body: list[BodyReceived] | None = None,
         connection_id: int = 0,
         profile_ctx: RequestProfile | None = None,
@@ -1112,11 +1158,7 @@ class Worker:
             writer.write(proto.send_100_continue())
             await drain_with_timeout(writer, self._config.write_timeout)
 
-        # Determine body status and create receive callable.
-        # All paths now create a disconnect event so the ASGI app can
-        # receive ``http.disconnect`` when the client drops — critical
-        # for streaming/SSE responses.
-        disconnect = asyncio.Event()
+        # Determine body status and create a receive callable for this request.
         body_complete = False
         body_queue: asyncio.Queue[BodyReceived] | None = None
 
@@ -1127,16 +1169,19 @@ class Worker:
                 await body_queue.put(body_event)
                 if not body_event.more:
                     body_complete = True
-            receive = create_receive_with_disconnect(body_queue, disconnect)
         elif _request_body_expected(request.headers):
             # Headers can arrive before body bytes. Keep reading from the
             # connection instead of presenting a bodyless request to ASGI.
             body_queue = asyncio.Queue()
-            receive = create_receive_with_disconnect(body_queue, disconnect)
         else:
             # No body events — bodyless request (GET/HEAD).
-            receive = create_disconnect_receive(disconnect)
             body_complete = True
+
+        disconnect = asyncio.Event()
+        if body_queue is None:
+            receive = create_disconnect_receive(disconnect)
+        else:
+            receive = create_receive_with_disconnect(body_queue, disconnect)
 
         app_start = monotonic_ns()
         profile_app_start = app_start if profile_ctx is not None else 0
@@ -1211,10 +1256,10 @@ class Worker:
                     receive,
                     send,
                     send_state,
-                    reader,
                     writer,
                     proto,
                     disconnect,
+                    peer_disconnected=peer_disconnected,
                     connection_id=connection_id,
                 )
             else:
@@ -1232,6 +1277,7 @@ class Worker:
                     reader,
                     writer,
                     disconnect=disconnect,
+                    peer_disconnected=peer_disconnected,
                 )
         except Exception as e:
             # Record exception in span
@@ -1376,22 +1422,24 @@ class Worker:
         receive: Receive,
         send: Send,
         send_state: SendState,
-        reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
         proto: H1Protocol,
         disconnect: asyncio.Event,
         *,
+        peer_disconnected: asyncio.Event,
         connection_id: int = 0,
     ) -> None:
         """Run the ASGI app with concurrent client disconnect monitoring.
 
-        For bodyless requests (GET/HEAD) where the body is already complete.
-        Spawns a monitor task that reads from the socket to detect client
-        disconnect, and cancels the app task when the client drops.
-
-        Mirrors the WebSocket handler's concurrent-task pattern.
+        Once the request body is complete, wait for the protocol's disconnect
+        signal while the app runs. The connection loop retains all request bytes.
 
         """
+
+        async def watch_peer_disconnect() -> None:
+            await peer_disconnected.wait()
+            disconnect.set()
+
         app_task = asyncio.create_task(
             self._run_app_with_error_handling(
                 scope,
@@ -1402,14 +1450,14 @@ class Worker:
                 proto,
             )
         )
-        monitor_task = asyncio.create_task(self._monitor_disconnect(reader, disconnect))
+        monitor_task = asyncio.create_task(watch_peer_disconnect())
 
         try:
             # Race the app against the disconnect monitor. The loser is *not*
             # auto-cancelled here: if the client drops after the full response
             # was already flushed, the app must be allowed to finish its
             # post-response work, so the caller owns which task gets drained.
-            done, pending = await wait_first_completed(app_task, monitor_task)
+            done, _ = await wait_first_completed(app_task, monitor_task)
 
             # If the monitor won (client disconnected), emit event
             if monitor_task in done and app_task not in done:
@@ -1423,14 +1471,13 @@ class Worker:
                     )
                 )
                 if send_state.response_complete:
+                    # Let the request own cancellation of both child tasks.
                     try:
-                        await app_task
+                        await asyncio.shield(app_task)
                     except Exception:
                         if send_state.status == 0:
                             send_state.status = 500
                     return
-
-            await cancel_and_drain(pending)
 
             # Propagate app exceptions for status tracking
             if app_task in done:
@@ -1446,6 +1493,22 @@ class Worker:
             )
             if send_state.status == 0:
                 send_state.status = 500
+        finally:
+            # A completed or cancelled ASGI scope releases its own waiters
+            # even when the transport remains open for another request.
+            disconnect.set()
+            unfinished = [task for task in (app_task, monitor_task) if not task.done()]
+            for task in unfinished:
+                task.cancel()
+            for result in await asyncio.gather(*unfinished, return_exceptions=True):
+                if isinstance(result, Exception):
+                    self._logger.error(
+                        "Error while cancelling request tasks for %s",
+                        scope.get("path", "?"),
+                        exc_info=result,
+                    )
+                    if send_state.status == 0:
+                        send_state.status = 500
 
     async def _run_with_body_reader(
         self,
@@ -1459,6 +1522,7 @@ class Worker:
         writer: asyncio.StreamWriter,
         *,
         disconnect: asyncio.Event | None = None,
+        peer_disconnected: asyncio.Event,
     ) -> None:
         """Run the ASGI app while concurrently reading request body.
 
@@ -1470,24 +1534,32 @@ class Worker:
         callable; this method only sets 500 as a fallback when the app
         raises without having started a response.
 
+        ``http.disconnect`` means the peer closed the connection. Finishing
+        the request body must not set it (#331). An early response must still
+        let this reader reach ``EndOfMessage`` before the keep-alive cycle
+        starts (#330); cancelling it leaves h11 with a complete response and
+        an incomplete request, and ``start_next_cycle`` then drops the socket.
+
         Args:
-            disconnect: Optional event to set when the reader detects
-                client disconnect (EOF or connection error).  When
-                provided, this signals the disconnect-aware receive
-                callable so the ASGI app receives ``http.disconnect``.
+            disconnect: Optional event set only when the peer closes or the
+                reader is cancelled. The disconnect-aware receive callable
+                turns that into ``http.disconnect`` after the body is done.
+            peer_disconnected: Set by the connection protocol on EOF or loss.
+                Watched after a normal body completion so a later close still
+                reaches the app while it is streaming the response.
 
         """
 
-        async def _read_body() -> bool:
-            """Read remaining body data from the connection into the queue.
+        async def _read_body() -> str:
+            """Read the rest of the request body.
 
-            Enforces max_request_size for streaming/chunked bodies. If the
-            accumulated body exceeds the limit, the stream is terminated
-            with an empty final chunk so the ASGI app sees EOF.
+            Returns ``complete`` when h11 has seen ``EndOfMessage`` and the
+            client is still connected, ``disconnected`` when the peer or the
+            parser failed, and ``timeout`` when ``request_timeout`` elapsed.
             """
             max_body = self._config.max_request_size
             total_bytes_read = 0
-            timed_out = False
+            client_gone = False
 
             try:
                 while True:
@@ -1497,21 +1569,23 @@ class Worker:
                             timeout=self._config.request_timeout,
                         )
                     except TimeoutError:
-                        timed_out = True
-                        return True
+                        return "timeout"
                     except (ConnectionError, OSError):  # fmt: skip
                         await body_queue.put(BodyReceived(data=b"", more=False))
-                        return False
+                        client_gone = True
+                        return "disconnected"
 
                     if not data:
                         await body_queue.put(BodyReceived(data=b"", more=False))
-                        return False
+                        client_gone = True
+                        return "disconnected"
 
                     try:
                         events = proto.receive_data(data)
                     except ParseError:
                         await body_queue.put(BodyReceived(data=b"", more=False))
-                        return False
+                        client_gone = True
+                        return "disconnected"
 
                     for evt in events:
                         if isinstance(evt, BodyReceived):
@@ -1522,20 +1596,49 @@ class Worker:
                                     max_body,
                                 )
                                 await body_queue.put(BodyReceived(data=b"", more=False))
-                                return False
+                                client_gone = True
+                                return "disconnected"
                             await body_queue.put(evt)
                             if not evt.more:
-                                return False
+                                return "complete"
+                        elif isinstance(evt, ConnectionClosed):
+                            await body_queue.put(BodyReceived(data=b"", more=False))
+                            client_gone = True
+                            return "disconnected"
             except asyncio.CancelledError:
                 # Ensure the app unblocks if cancelled
                 await body_queue.put(BodyReceived(data=b"", more=False))
+                client_gone = True
                 raise
             finally:
-                # Signal disconnect so the ASGI app's receive() returns
-                # http.disconnect after the body is complete.
-                if disconnect is not None and not timed_out:
+                if disconnect is not None and client_gone:
                     disconnect.set()
-            return False
+            return "disconnected"
+
+        async def _await_app_after_body() -> None:
+            """Let the app finish, and report a later peer close."""
+
+            async def watch_peer() -> None:
+                await peer_disconnected.wait()
+                if disconnect is not None:
+                    disconnect.set()
+
+            watcher = asyncio.create_task(watch_peer())
+            try:
+                await app_task
+            except Exception:
+                if send_state.status == 0:
+                    send_state.status = 500
+            finally:
+                watcher.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await watcher
+
+        def _outcome(task: asyncio.Task[str]) -> str:
+            try:
+                return task.result()
+            except asyncio.CancelledError:
+                return "disconnected"
 
         app_task = asyncio.create_task(
             self._run_app_with_error_handling(
@@ -1549,48 +1652,74 @@ class Worker:
         )
         reader_task = asyncio.create_task(_read_body())
 
+        async def _reject_slow_body() -> None:
+            if send_state.status == 0:
+                await self._send_error(
+                    writer,
+                    proto,
+                    408,
+                    "Request Timeout",
+                    code="POUNCE_TIMEOUT_REQUEST_BODY",
+                    hint=(
+                        "Increase request_timeout only for clients that legitimately upload slowly."
+                    ),
+                )
+                send_state.status = 408
+
         try:
             # Race the app against the body reader. The loser is *not*
             # auto-cancelled here: when the reader wins, the ASGI app must be
             # allowed to finish generating its response, so the caller owns
             # which task gets drained.
             done, pending = await wait_first_completed(app_task, reader_task)
+            outcome = _outcome(reader_task) if reader_task in done else None
 
-            if reader_task in done and reader_task.result():
+            if outcome == "timeout":
                 await cancel_and_drain(pending)
-                if send_state.status == 0:
-                    await self._send_error(
-                        writer,
-                        proto,
-                        408,
-                        "Request Timeout",
-                        code="POUNCE_TIMEOUT_REQUEST_BODY",
-                        hint=(
-                            "Increase request_timeout only for clients that "
-                            "legitimately upload slowly."
-                        ),
-                    )
-                    send_state.status = 408
+                await _reject_slow_body()
                 return
 
-            if reader_task in done and app_task not in done:
-                # The request body is complete; let the ASGI app finish
-                # generating its response.
-                try:
-                    await app_task
-                except Exception:
-                    if send_state.status == 0:
-                        send_state.status = 500
-            else:
-                # The app won (or both finished): drain any remaining reader
-                # task and propagate the app exception for status tracking.
-                await cancel_and_drain(pending)
-                if app_task in done:
+            if app_task not in done:
+                # Body reader finished first. A normal completion is not a
+                # disconnect; keep watching the peer while the app responds.
+                if outcome == "complete":
+                    await _await_app_after_body()
+                else:
                     try:
-                        app_task.result()
+                        await app_task
                     except Exception:
                         if send_state.status == 0:
                             send_state.status = 500
+                return
+
+            if reader_task not in done:
+                # The response went out before EndOfMessage. Finish the body
+                # so the keep-alive cycle can accept the follow-up (#330).
+                try:
+                    outcome = await reader_task
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    self._logger.exception(
+                        "Request body drain failed for %s",
+                        scope.get("path", "?"),
+                    )
+                    outcome = "disconnected"
+                if outcome == "timeout":
+                    await _reject_slow_body()
+                try:
+                    app_task.result()
+                except Exception:
+                    if send_state.status == 0:
+                        send_state.status = 500
+                return
+
+            await cancel_and_drain(pending)
+            try:
+                app_task.result()
+            except Exception:
+                if send_state.status == 0:
+                    send_state.status = 500
         except Exception:
             self._logger.exception(
                 "Unhandled error during body reading for %s",
@@ -1624,37 +1753,6 @@ class Worker:
                 )
                 return True
         return False
-
-    # ------------------------------------------------------------------
-    # Client disconnect monitoring
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    async def _monitor_disconnect(
-        reader: asyncio.StreamReader,
-        disconnect: asyncio.Event,
-    ) -> None:
-        """Monitor the TCP connection for client disconnect.
-
-        Reads from the socket to detect when the client closes the
-        connection (EOF or error).  Sets *disconnect* to signal the
-        ASGI ``receive()`` callable, which unblocks any app waiting
-        for ``http.disconnect``.
-
-        This mirrors the WebSocket handler's frame-reader pattern but
-        only watches for connection close — no data is expected.
-
-        """
-        try:
-            while True:
-                data = await reader.read(1)
-                if not data:
-                    # Client disconnected — EOF
-                    break
-        except (ConnectionError, OSError):  # fmt: skip
-            pass
-        finally:
-            disconnect.set()
 
     # ------------------------------------------------------------------
     # Error responses

@@ -28,10 +28,9 @@ from milo import Action
 from milo.state import Store
 
 from pounce.config import ServerConfig
-from pounce.display import DisplayConfig
+from pounce.display import DisplayConfig, lifecycle_render_suppressed
 
 logger = logging.getLogger("pounce")
-
 
 # ── Action type constants ────────────────────────────────
 
@@ -172,7 +171,7 @@ def _render_middleware(dispatch_fn, get_state):
 
     def wrapper(action):
         result = dispatch_fn(action)
-        if not action.type.startswith("@@"):
+        if not action.type.startswith("@@") and not lifecycle_render_suppressed():
             _render_action(action)
         return result
 
@@ -528,6 +527,9 @@ def dispatch(action_type: str, **payload: Any) -> None:
         dispatch("SHUTDOWN_COMPLETE")
 
     """
+    # Quiet Server.run sets this so startup does not build the Kida-backed store.
+    if lifecycle_render_suppressed():
+        return
     _get_store().dispatch(Action(action_type, payload=payload if payload else None))
 
 

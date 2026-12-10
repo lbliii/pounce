@@ -15,6 +15,12 @@ Frameworks can serve their ASGI app through `pounce.run()` or construct
 has a fused sync callable, a lifecycle collector, or its own CLI—but it creates
 an adapter contract that must stay aligned with Pounce.
 
+Desktop and tool hosts that need one in-process worker, a ready signal, and
+`stop()` should use [[docs/deployment/embedded|pounce.embedded]] instead of a
+private `Server` thread. Frameworks that block in `Server.run()` keep the
+adapter contract below, including startup banners and `POUNCE_APP_NAME`,
+`POUNCE_APP_TAGLINE`, `POUNCE_APP_VERSION`, and `POUNCE_SIGNAGE`.
+
 The goal is not to copy every `ServerConfig` field into a framework's public
 configuration. The goal is to make every production-critical difference an
 intentional, documented policy instead of an accidental Pounce default.
@@ -169,6 +175,56 @@ Machine-verified gaps:
 The downstream work is tracked in
 [Chirp #627](https://github.com/lbliii/chirp/issues/627). This is a dated audit
 snapshot; use Chirp's current source and issue state for the live answer.
+
+## Desktop GUI Host
+
+A native GUI toolkit keeps its event loop on the process main thread. The
+supported server layout in that process is one async worker on a background
+thread:
+
+```python
+import threading
+
+from pounce.config import ServerConfig
+from pounce.server import Server
+
+config = ServerConfig(
+    host="127.0.0.1",
+    port=0,
+    workers=1,
+    worker_mode="async",
+)
+server = Server(config, app)
+worker = threading.Thread(target=server.run)
+worker.start()
+# Run the GUI loop on the main thread. When the window closes:
+server.shutdown()
+worker.join(timeout=config.shutdown_timeout)
+```
+
+`app` is the ASGI callable. `Server.run()` on that background thread is the
+same single-worker path the CLI runs on the main thread. It still prints the
+startup banner. It installs SIGINT and SIGTERM handlers only when called on
+the main thread, so the GUI host keeps process signals.
+
+This layout does not cover multiple workers, process workers, or
+subinterpreter workers in the GUI process.
+
+On a free-threaded build, the integration proof asserts
+`sys._is_gil_enabled() is False` while the loop and the worker run. Other
+builds skip that assertion. After the soak stops the worker, live threads
+are back to their pre-start count (growth of 0), open file descriptors are
+at most 8 above the pre-start count, and resident memory grows by at most
+32 MiB from the post-warmup sample. The default soak is 2 seconds. Set
+`POUNCE_GUI_SOAK_SECONDS` to run longer. The nightly job runs the same test
+for 600 seconds on Linux and macOS arm64. Details and the #330/#331 follow-up
+are in the
+[free-threaded GUI host](https://github.com/lbliii/pounce/blob/main/docs/design/free-threaded-gui.md)
+note.
+
+A public `pounce.embedded` helper, with its own ready signal and a warning
+when something else turns the GIL back on, is a separate API. This page
+describes the worker layout the proof runs today.
 
 ## See Also
 

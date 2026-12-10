@@ -1,0 +1,59 @@
+# Nightly long form of tests/integration/test_free_threaded_gui.py.
+# The per-PR job in ci.yml runs the same soak for 2 seconds.
+
+name: Free-threaded GUI soak
+
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Soak duration in seconds
+        required: false
+        default: "600"
+  schedule:
+    - cron: "17 6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: free-threaded-gui-soak-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    name: GUI soak (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.14t"
+          enable-cache: true
+
+      - name: Confirm macOS arm64
+        if: runner.os == 'macOS'
+        run: test "$(uname -m)" = "arm64"
+
+      - name: Install dependencies
+        run: uv sync --group dev
+
+      - name: Verify GIL stays off
+        run: uv run python -c "import sys; assert sys._is_gil_enabled() is False"
+
+      - name: Run the recorded soak
+        env:
+          POUNCE_GUI_SOAK_SECONDS: ${{ github.event.inputs.seconds || '600' }}
+        run: >-
+          uv run pytest
+          tests/integration/test_free_threaded_gui.py::test_soak_stays_within_recorded_bounds
+          -ra -q
+          --timeout=900
+          --timeout-method=thread
+          -o addopts=

@@ -715,3 +715,19 @@ def test_multi_tenant_honors_trusted_forwarded_host() -> None:
         worker.shutdown()
         thread.join(timeout=3)
         sock.close()
+
+
+@pytest.mark.timeout(10)
+def test_embedded_server_example() -> None:
+    """examples/embedded_server.py returns 200 from pounce.embedded."""
+    import pounce
+    from examples.embedded_server import app
+
+    server = pounce.embedded(app)
+    server.start(timeout=5)
+    try:
+        response = send_raw_request((server.host, server.port), _GET)
+        assert b"HTTP/1.1 200" in response
+        assert b"Hello from embedded pounce!" in response
+    finally:
+        server.stop()

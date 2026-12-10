@@ -12,11 +12,13 @@ Covers:
 
 import asyncio
 import threading
+import time
 
 import pytest
 
 from pounce._errors import SupervisorError, WorkerError
 from pounce._runtime import WorkerMode
+from pounce._state import READY
 from pounce._types import Receive, Scope, Send
 from pounce.config import ServerConfig
 from pounce.net.listener import create_listener
@@ -564,6 +566,185 @@ class TestSingleWorkerLifecycle:
 
         assert exc_info.value.code == "POUNCE_WORKER_STARTUP_FAILED"
         assert not server._started_event.is_set()
+
+
+def _idle_watcher(
+    *_args: object,
+    stop_event: threading.Event | None = None,
+    **_kwargs: object,
+) -> None:
+    """Stand in for the reload file watcher without scanning the worktree."""
+    if stop_event is not None:
+        stop_event.wait()
+
+
+def _reload_once_after_ready(first_ready: threading.Event):
+    """Call the reload callback once, after the first READY dispatch."""
+
+    def watch(
+        *_args: object,
+        stop_event: threading.Event | None = None,
+        **_kwargs: object,
+    ) -> None:
+        callback = _args[1] if len(_args) > 1 else None
+        if first_ready.wait(timeout=5.0) and callable(callback):
+            callback()
+        if stop_event is not None:
+            stop_event.wait()
+
+    return watch
+
+
+class _ReadyTrace:
+    """Thread-safe log of lifespan, worker startup, and READY dispatches."""
+
+    def __init__(self) -> None:
+        self._events: list[str] = []
+        self._cond = threading.Condition()
+        self.first_ready = threading.Event()
+
+    def record(self, event: str) -> None:
+        with self._cond:
+            self._events.append(event)
+            if event == "ready":
+                self.first_ready.set()
+            self._cond.notify_all()
+
+    def wait_for(self, predicate, timeout: float = 5.0) -> list[str]:
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while not predicate(self._events):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return list(self._events)
+                self._cond.wait(remaining)
+            return list(self._events)
+
+    def snapshot(self) -> list[str]:
+        with self._cond:
+            return list(self._events)
+
+
+def _ready_app(trace: _ReadyTrace, *, fail_startup: bool = False):
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "lifespan":
+            while True:
+                message = await receive()
+                if message["type"] == "lifespan.startup":
+                    trace.record("lifespan")
+                    await send({"type": "lifespan.startup.complete"})
+                elif message["type"] == "lifespan.shutdown":
+                    await send({"type": "lifespan.shutdown.complete"})
+                    return
+        if scope["type"] == "pounce.worker.startup":
+            trace.record("worker_startup")
+            if fail_startup:
+                msg = "boom"
+                raise RuntimeError(msg)
+
+    return app
+
+
+def _counting_dispatch(trace: _ReadyTrace):
+    def dispatch(action: str, **_payload: object) -> None:
+        if action == READY:
+            trace.record("ready")
+
+    return dispatch
+
+
+@pytest.mark.issue(338)
+class TestReloadReadyDispatch:
+    """Reload serve emits one READY per start, and none when startup aborts."""
+
+    @staticmethod
+    def _config(
+        *,
+        reload: bool = False,
+        worker_startup_failure: str = "ignore",
+    ) -> ServerConfig:
+        return ServerConfig(
+            host="127.0.0.1",
+            port=0,
+            access_log=False,
+            workers=1,
+            reload=reload,
+            worker_startup_failure=worker_startup_failure,
+        )
+
+    def test_reload_emits_one_ready_after_startup(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        trace = _ReadyTrace()
+        monkeypatch.setattr("pounce._reload.watch_for_changes", _idle_watcher)
+        monkeypatch.setattr("pounce.server.dispatch", _counting_dispatch(trace))
+        server = Server(self._config(reload=True), _ready_app(trace))
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+
+        seen = trace.wait_for(lambda events: events.count("ready") >= 1)
+        server.shutdown()
+        thread.join(timeout=5)
+
+        assert not thread.is_alive()
+        assert seen == ["lifespan", "worker_startup", "ready"]
+        assert trace.snapshot().count("ready") == 1
+
+    def test_reload_emits_one_ready_per_restart(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        trace = _ReadyTrace()
+        monkeypatch.setattr(
+            "pounce._reload.watch_for_changes",
+            _reload_once_after_ready(trace.first_ready),
+        )
+        monkeypatch.setattr("pounce.server.dispatch", _counting_dispatch(trace))
+        server = Server(self._config(reload=True), _ready_app(trace))
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+
+        seen = trace.wait_for(lambda events: events.count("ready") >= 2)
+        server.shutdown()
+        thread.join(timeout=5)
+
+        assert not thread.is_alive()
+        assert seen == [
+            "lifespan",
+            "worker_startup",
+            "ready",
+            "lifespan",
+            "worker_startup",
+            "ready",
+        ]
+        assert trace.snapshot().count("ready") == 2
+
+    def test_reload_startup_failure_emits_no_ready(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        trace = _ReadyTrace()
+        monkeypatch.setattr("pounce._reload.watch_for_changes", _idle_watcher)
+        monkeypatch.setattr("pounce.server.dispatch", _counting_dispatch(trace))
+        server = Server(
+            self._config(reload=True, worker_startup_failure="shutdown"),
+            _ready_app(trace, fail_startup=True),
+        )
+
+        with pytest.raises(WorkerError) as exc_info:
+            server.run()
+
+        assert exc_info.value.code == "POUNCE_WORKER_STARTUP_FAILED"
+        assert trace.snapshot() == ["lifespan", "worker_startup"]
+        assert not server._started_event.is_set()
+
+    def test_non_reload_single_worker_emits_one_ready(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        trace = _ReadyTrace()
+        monkeypatch.setattr("pounce.server.dispatch", _counting_dispatch(trace))
+        server = Server(self._config(), _ready_app(trace))
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+
+        trace.wait_for(lambda events: events.count("ready") >= 1)
+        server.shutdown()
+        thread.join(timeout=5)
+
+        assert not thread.is_alive()
+        assert trace.snapshot() == ["lifespan", "worker_startup", "ready"]
 
 
 class TestEmbeddedSubinterpreterBoundary:

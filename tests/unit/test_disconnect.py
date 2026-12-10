@@ -1,75 +1,62 @@
 """Tests for HTTP/1.1 client disconnect detection.
 
-Covers:
-- Worker._monitor_disconnect() — sets disconnect event on EOF/error.
-- Integration: streaming ASGI app is cancelled when client disconnects.
+Covers protocol disconnect signals and streaming ASGI receive behavior.
 """
 
 import asyncio
 import contextlib
+from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from pounce.worker import Worker
+from pounce._errors import RequestTimeoutError
+from pounce._types import Receive, Scope, Send
+from pounce.config import ServerConfig
+from pounce.lifecycle import ClientDisconnected
+from pounce.protocols._base import BodyReceived, RequestReceived
+from pounce.protocols.h1 import H1Protocol
+from pounce.worker import Worker, _ConnectionProtocol
 
 
-class _FakeStreamReader:
-    """Fake asyncio.StreamReader that simulates client disconnect."""
-
-    def __init__(self, *, disconnect_after: int = 0, raise_error: bool = False) -> None:
-        self._calls = 0
-        self._disconnect_after = disconnect_after
-        self._raise_error = raise_error
-
-    async def read(self, n: int) -> bytes:
-        self._calls += 1
-        if self._raise_error:
-            raise ConnectionResetError("Connection reset by peer")
-        if self._calls > self._disconnect_after:
-            return b""  # EOF — client disconnected
-        return b"x"  # Simulate unexpected data
-
-
-class TestMonitorDisconnect:
-    """Worker._monitor_disconnect() detects client disconnect via reader."""
-
+class TestConnectionProtocol:
     @pytest.mark.asyncio
     async def test_sets_event_on_eof(self):
-        """Disconnect event is set when reader returns empty bytes (EOF)."""
-        reader = _FakeStreamReader(disconnect_after=0)
+        reader = asyncio.StreamReader()
         disconnect = asyncio.Event()
+        protocol = _ConnectionProtocol(reader, Mock(), disconnect)
 
-        await Worker._monitor_disconnect(reader, disconnect)  # type: ignore[arg-type]
+        protocol.eof_received()
 
         assert disconnect.is_set()
+        assert await reader.read() == b""
 
     @pytest.mark.asyncio
     async def test_sets_event_on_connection_error(self):
-        """Disconnect event is set when reader raises ConnectionError."""
-        reader = _FakeStreamReader(raise_error=True)
+        reader = asyncio.StreamReader()
         disconnect = asyncio.Event()
+        connected = Mock()
+        protocol = _ConnectionProtocol(reader, connected, disconnect)
+        transport = Mock(spec=asyncio.Transport)
+        transport.is_closing.return_value = True
+        protocol.connection_made(transport)
+        _, writer = connected.call_args.args
 
-        await Worker._monitor_disconnect(reader, disconnect)  # type: ignore[arg-type]
+        protocol.connection_lost(ConnectionResetError("Connection reset by peer"))
 
         assert disconnect.is_set()
+        with pytest.raises(ConnectionResetError):
+            await writer.wait_closed()
 
     @pytest.mark.asyncio
-    async def test_reads_until_eof(self):
-        """Monitor reads from socket until EOF arrives."""
-        reader = _FakeStreamReader(disconnect_after=3)
+    async def test_data_remains_available_until_read(self):
+        reader = asyncio.StreamReader()
         disconnect = asyncio.Event()
+        protocol = _ConnectionProtocol(reader, Mock(), disconnect)
+        protocol.data_received(b"pending request data")
 
-        await Worker._monitor_disconnect(reader, disconnect)  # type: ignore[arg-type]
-
-        assert disconnect.is_set()
-        # Should have read 3 times with data + 1 time getting EOF
-        assert reader._calls == 4
-
-    @pytest.mark.asyncio
-    async def test_event_not_set_initially(self):
-        """Disconnect event is not set before monitor completes."""
-        disconnect = asyncio.Event()
         assert not disconnect.is_set()
+        assert await reader.read(65536) == b"pending request data"
 
 
 class TestStreamingDisconnect:
@@ -158,3 +145,107 @@ class TestStreamingDisconnect:
         assert result == ["http.request"]
         # Disconnect event not set — that's fine, app exited normally
         assert not disconnect.is_set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "app_exit", ["completed", "cancelled", "cleanup-error", "peer-cleanup-error"]
+)
+async def test_finished_request_releases_receive_and_disconnect_watcher(
+    app_exit: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    waiter_started = asyncio.Event()
+    app_at_exit = asyncio.Event()
+    app_finished = asyncio.Event()
+    watcher_finished = asyncio.Event()
+    peer_close_recorded = asyncio.Event()
+    waiter: asyncio.Task[dict[str, Any]] | None = None
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        nonlocal waiter
+        assert (await receive())["type"] == "http.request"
+
+        async def wait_for_disconnect() -> dict[str, Any]:
+            waiter_started.set()
+            return await receive()
+
+        waiter = asyncio.create_task(wait_for_disconnect())
+        await waiter_started.wait()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-length", b"2")],
+            }
+        )
+        await send({"type": "http.response.body", "body": b"OK"})
+        app_at_exit.set()
+        try:
+            if app_exit != "completed":
+                await asyncio.Event().wait()
+        except asyncio.CancelledError as exc:
+            if app_exit in ("cleanup-error", "peer-cleanup-error"):
+                raise RequestTimeoutError(
+                    "ASGI cleanup timed out", code="POUNCE_TIMEOUT_REQUEST_BODY"
+                ) from exc
+            raise
+        finally:
+            app_finished.set()
+
+    class PeerDisconnectSignal(asyncio.Event):
+        async def wait(self) -> bool:
+            try:
+                return await super().wait()
+            finally:
+                watcher_finished.set()
+
+    peer_disconnected = PeerDisconnectSignal()
+    proto = H1Protocol()
+    request, body = proto.receive_data(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    assert isinstance(request, RequestReceived)
+    assert isinstance(body, BodyReceived)
+
+    def record_event(event: object) -> None:
+        if isinstance(event, ClientDisconnected):
+            peer_close_recorded.set()
+
+    collector = Mock()
+    collector.record.side_effect = record_event
+    worker = Worker(ServerConfig(compression=False), app, Mock(), lifecycle_collector=collector)
+    writer = Mock(spec=asyncio.StreamWriter)
+    writer.drain = AsyncMock()
+    writer.is_closing.return_value = False
+    writer.transport = None
+
+    connection_request = asyncio.create_task(
+        worker._handle_request(
+            request,
+            proto,
+            asyncio.StreamReader(),
+            writer,
+            ("127.0.0.1", 12345),
+            ("127.0.0.1", 8000),
+            "127.0.0.1:12345",
+            initial_body=[body],
+            peer_disconnected=peer_disconnected,
+        )
+    )
+    await asyncio.wait_for(app_at_exit.wait(), timeout=1.0)
+    if app_exit == "peer-cleanup-error":
+        peer_disconnected.set()
+        await asyncio.wait_for(peer_close_recorded.wait(), timeout=1.0)
+    if app_exit != "completed":
+        connection_request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await connection_request
+    else:
+        await connection_request
+
+    assert app_finished.is_set()
+    assert watcher_finished.is_set()
+    if app_exit in ("cleanup-error", "peer-cleanup-error"):
+        assert "ASGI cleanup timed out" in caplog.text
+    assert waiter is not None
+    assert (await asyncio.wait_for(waiter, timeout=1.0))["type"] == "http.disconnect"
+    assert peer_disconnected.is_set() == (app_exit == "peer-cleanup-error")

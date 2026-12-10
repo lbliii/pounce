@@ -198,11 +198,7 @@ async def _run_worker_with_iic(
         logger.debug("Worker startup hook raised (expected for most apps)")
 
     # Start accepting connections
-    server = await asyncio.start_server(
-        worker._handle_connection,
-        sock=worker._sock,
-        ssl=worker._ssl_context,
-    )
+    server = await worker._listen()
 
     status_queue.put((STATUS_SERVING,))
 

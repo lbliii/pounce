@@ -53,6 +53,7 @@ Normative language:
 | Sentry | Optional integration | `sentry_dsn` | Integration wrapper only. Error handling must remain correct without Sentry. |
 | Debug error pages | Optional development helper | `debug=True` | Development-only response rendering. Must not expose internals by default. |
 | Testing helpers | Developer tooling | `pounce.testing`, pytest fixture | Public testing API. Must track ASGI/server behavior accurately. |
+| In-process embedded server | Helper | `pounce.embedded`, `EmbeddedServer` | One async worker in-process, with a ready signal and `stop()`. No reload, no signal handlers, no Kida banner. HTTP/3 is rejected. `Server.run` stays available when the helper is not used. |
 | Bench command | Developer tooling | `pounce bench` | Benchmark harness, not a universal performance guarantee. Numeric public claims need environment and command details. |
 
 ## Protocol Support Matrix
@@ -137,6 +138,28 @@ Framework-owned policy is valid, but it must be documented and tested rather
 than emerging from omitted constructor arguments. The public adapter checklist
 is `site/content/docs/deployment/embedding.md`.
 
+## In-process embedded helper
+
+`pounce.embedded` and `EmbeddedServer` are a helper for desktop and tool hosts
+that need one async worker in the current process. `start()` and the context
+manager return after lifespan startup, `pounce.worker.startup`, and listener
+accept have succeeded. A failed startup raises the original exception to the
+caller. `stop()` sends `pounce.worker.draining`, closes the listener, and joins
+the server thread within `shutdown_timeout`.
+
+Limits that stay part of the helper contract:
+
+- one async worker (`workers` resolves to 1; `worker_mode` is `async` or `auto`);
+- reload, signal handlers, and HTTP/3 listeners are off;
+- HTTP/2 is off unless the caller opts in;
+- startup does not import Kida or print the `Server.run` banner;
+- `Server.run` banners and `POUNCE_APP_NAME`, `POUNCE_APP_TAGLINE`,
+  `POUNCE_APP_VERSION`, and `POUNCE_SIGNAGE` stay in place for process servers.
+
+A stream that finishes when it receives the drain scope, including an SSE
+response, completes inside `shutdown_timeout`. The guide is
+`site/content/docs/deployment/embedded.md`.
+
 ## Worker And Lifecycle Matrix
 
 | Mode | Startup Contract | Reload Contract | Shutdown Contract | Known Limits |
@@ -218,6 +241,21 @@ The default `worker_startup_failure="ignore"` policy preserves compatibility
 with apps that reject unknown scopes. With `"shutdown"`, a hook failure aborts
 boot before readiness, exits non-zero, and reports
 `POUNCE_WORKER_STARTUP_FAILED`.
+
+## In-Process GUI Host
+
+The supported desktop shape is one async worker (`workers=1`,
+`worker_mode="async"`) on a background thread, with the GUI event loop on
+the process main thread. Multi-worker threads, process workers, and
+subinterpreter workers are outside that claim. `Server.run()` installs
+SIGINT and SIGTERM handlers only on the main thread, so a GUI host keeps
+process signals.
+
+On a free-threaded build the proof asserts `sys._is_gil_enabled() is False`
+for the run. Other builds skip that assertion. Resource ceilings, the
+`POUNCE_GUI_SOAK_SECONDS` soak, and the known HTTP/1.1 gaps tracked by open
+PR #335 are recorded in `docs/design/free-threaded-gui.md`. The public
+summary is `site/content/docs/deployment/embedding.md`.
 
 ## Observability Name Contract
 

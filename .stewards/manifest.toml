@@ -1,0 +1,339 @@
+network = "Pounce"
+protocol = ".stewards/PROTOCOL.md"
+max_active_bytes = 24576
+max_root_lines = 40
+max_nested_lines = 15
+coverage_roots = ["src/pounce"]
+
+commands = [
+  "`make preflight` — ruff, format, import boundaries, internal-import ratchet, ty, silent exceptions, and raise messages.",
+  "`make test` — `uv run python -m pytest -q --tb=short`.",
+  "`uv run python .stewards/project.py --check` — generated maps match this manifest.",
+  "`uv run python .stewards/verify.py --coverage` — src coverage, dead commands, byte budget, line caps.",
+]
+
+gotchas = [
+  "Runtime dependencies are only h11 and milo-cli. h2, ws, tls, and h3 stay extras.",
+  "Import owner is the second dotted segment. `pounce._x` and `pounce.protocols` are different owners; crossings stay in `scripts/internal_import_baseline.json`.",
+  "Sync worker and `_fast_h1.py` are latency-critical. Benchmark parser, framing, and sync-worker edits.",
+  "No silent except, new type: ignore, or new S110. Every PounceError raise needs a literal POUNCE_* code.",
+  "Stop before changing public CLI, ServerConfig, worker lifecycle, TLS trust, or proxy host/scheme rules.",
+  "Nested maps carry the local invariant. Machine checks behind `make preflight` are in `.stewards/manifest.toml`.",
+]
+
+pointer = "Review only: `.stewards/PROTOCOL.md`. Edit `.stewards/manifest.toml`, then `uv run python .stewards/project.py`."
+
+[check.ruff]
+invoke = "uv run ruff check ."
+location = "Makefile"
+proof_contains = "ruff check ."
+
+[check.format]
+invoke = "uv run ruff format --check ."
+location = "Makefile"
+proof_contains = "ruff format --check ."
+
+[check.ty]
+invoke = "uv run ty check src/pounce"
+location = "Makefile"
+proof_contains = "ty check src/pounce"
+
+[check.silent-exceptions]
+invoke = "bash scripts/check_silent_exceptions.sh src/pounce"
+location = "scripts/check_silent_exceptions.sh"
+proof_contains = "contextlib.suppress(Exception)"
+
+[check.raise-messages]
+invoke = "uv run python scripts/lint_raise_messages.py"
+location = "scripts/lint_raise_messages.py"
+proof_contains = "MIN_WORDS"
+
+[check.internal-imports]
+invoke = "uv run python scripts/check_internal_imports.py"
+location = "scripts/check_internal_imports.py"
+proof_contains = "internal_import_baseline.json"
+
+[check.dependency-imports]
+invoke = "uv run python scripts/check_dependency_imports.py"
+location = "scripts/check_dependency_imports.py"
+proof_contains = "dependency_import_baseline.json"
+
+[check.error-codes]
+invoke = "uv run pytest tests/unit/test_error_codes.py -q"
+location = "tests/unit/test_error_codes.py"
+proof_contains = "def test_every_raise_has_code"
+
+[check.troubleshooting-catalog]
+invoke = "uv run pytest tests/unit/test_troubleshooting_catalog.py -q"
+location = "tests/unit/test_troubleshooting_catalog.py"
+proof_contains = "def test_every_emitted_code_has_catalog_entry"
+
+[[steward]]
+id = "root"
+path = "AGENTS.md"
+
+[[steward]]
+id = "runtime"
+path = "src/pounce/AGENTS.md"
+scope = "Owns `src/pounce/` public API, frozen ServerConfig, CLI, workers, and lifecycle."
+guardrails = [
+  "Do not mutate ServerConfig after startup or share mutable worker state without an ownership note.",
+  "3.14t uses thread workers, stock 3.14 uses process workers, and subinterpreter mode is explicit.",
+]
+
+[[steward]]
+id = "protocols"
+path = "src/pounce/protocols/AGENTS.md"
+scope = "Owns `src/pounce/protocols/` plus `_fast_h1.py`, `_h2_handler.py`, `_h3_handler.py`, and `_ws_handler.py`."
+guardrails = [
+  "HTTP/3 is zoomies datagram integration, not `_base.ProtocolEvent` output.",
+  "h11 bypasses are only `_response_frame.py` and `pounce.sendfile`, with accounting tests.",
+]
+
+[[steward]]
+id = "asgi"
+path = "src/pounce/asgi/AGENTS.md"
+scope = "Owns `src/pounce/asgi/` scopes, streaming send/receive, lifespan, and the WebSocket bridge."
+guardrails = [
+  "Advertise an ASGI extension only when this runtime can execute it.",
+  "WebSocket rejection headers need the same CR/LF guard as HTTP responses.",
+]
+
+[[steward]]
+id = "net"
+path = "src/pounce/net/AGENTS.md"
+scope = "Owns `src/pounce/net/` TCP, UDS, UDP/H3 listeners, and TLS contexts."
+guardrails = [
+  "Close partial sockets and remove the UDS file when bind or shutdown fails.",
+  "ALPN offers h2 only when that extra imports, then http/1.1.",
+]
+
+[[steward]]
+id = "templates"
+path = "src/pounce/templates/AGENTS.md"
+scope = "Owns `src/pounce/templates/` and operator text from `_output.py`, `_health.py`, and `_introspect.py`."
+guardrails = [
+  "Templates must render when optional fields are absent.",
+  "/info redaction uses `_config_schema.INFO_ALLOWLIST`.",
+]
+
+[[steward]]
+id = "tests"
+path = "tests/AGENTS.md"
+scope = "Owns `tests/` unit, integration, framework, fuzz, and fixture proof."
+guardrails = [
+  "Framework claims need a real server test, not a mocked bridge call alone.",
+  "Do not weaken an assertion that encodes a public contract.",
+]
+
+[[steward]]
+id = "docs"
+path = "docs/AGENTS.md"
+scope = "Owns `docs/` contracts, proof ledgers, and the troubleshooting catalog."
+guardrails = [
+  "docs/design/*roadmap* is historical unless core-contract.md and the proof ledger agree.",
+  "Public wording cannot outrun public-claims.json or protocol-proof-ledger.json.",
+]
+
+[[steward]]
+id = "examples"
+path = "examples/AGENTS.md"
+scope = "Owns `examples/` runnable apps and labeled prototypes."
+guardrails = [
+  "Import smoke covers selected examples in tests/integration/test_examples.py, not every README command.",
+  "Examples bind a local address and name any optional extra they need.",
+]
+
+[[steward]]
+id = "benchmarks"
+path = "benchmarks/AGENTS.md"
+scope = "Owns `benchmarks/` workloads, runners, and the artifact schema."
+guardrails = [
+  "run_benchmark.py --output is runner JSON until it includes the artifact schema fields.",
+  "Hot-path edits need before/after evidence or an explicit no-impact note.",
+]
+
+[[steward]]
+id = "site"
+path = "site/AGENTS.md"
+scope = "Owns `site/` public docs, navigation, and release pages."
+guardrails = [
+  "Protocol pages stay limited where protocol-proof-ledger.json says so.",
+  "Install docs name the extras h2, ws, tls, h3, and full.",
+]
+
+[[steward]]
+id = "plan"
+path = "plan/AGENTS.md"
+scope = "Owns `plan/` and routes ROADMAP.md plus docs/design/*roadmap*."
+guardrails = [
+  "Roadmap work consults every scoped steward, or records which one was skipped.",
+  "Implemented records link the shipped test or doc when one exists.",
+]
+
+[[steward]]
+id = "github"
+path = ".github/AGENTS.md"
+scope = "Owns `.github/` workflows, Dependabot, changelog, and publish automation."
+guardrails = [
+  "python-publish.yml keeps OIDC id-token write on the PyPI upload job only.",
+  "Package changes keep a changelog fragment unless the PR is draft or labeled skip-changelog.",
+]
+
+[[steward]]
+id = "pyinstaller"
+path = "src/pounce/_pyinstaller/AGENTS.md"
+scope = "Owns `src/pounce/_pyinstaller/` hook discovery for frozen bundles."
+guardrails = [
+  "PyInstaller loads hook-pounce.py by path; do not import that file as a module.",
+  "The hook collects pounce data files and bengal-pounce metadata.",
+]
+
+[[invariant]]
+id = "root-ruff"
+steward = "root"
+severity = "P1"
+verification = "machine"
+enforced_by = "ruff"
+statement = "Repository Python stays Ruff-clean."
+
+[[invariant]]
+id = "root-format"
+steward = "root"
+severity = "P1"
+verification = "machine"
+enforced_by = "format"
+statement = "Repository Python formatting stays stable under Ruff."
+
+[[invariant]]
+id = "root-ty"
+steward = "root"
+severity = "P1"
+verification = "machine"
+enforced_by = "ty"
+statement = "src/pounce stays clean under ty."
+
+[[invariant]]
+id = "root-silent"
+steward = "root"
+severity = "P1"
+verification = "machine"
+enforced_by = "silent-exceptions"
+statement = "Broad except and contextlib.suppress(Exception) need a log or a # silent: reason."
+
+[[invariant]]
+id = "root-raises"
+steward = "root"
+severity = "P1"
+verification = "machine"
+enforced_by = "raise-messages"
+statement = "Static public raise messages stay inside the committed baseline."
+
+[[invariant]]
+id = "root-internal-imports"
+steward = "root"
+severity = "P1"
+verification = "machine"
+enforced_by = "internal-imports"
+statement = "New cross-owner private imports fail until the internal-import baseline is updated."
+
+[[invariant]]
+id = "root-dependency-imports"
+steward = "root"
+severity = "P1"
+verification = "machine"
+enforced_by = "dependency-imports"
+statement = "Private imports of other first-party packages fail until the dependency baseline is updated."
+
+[[invariant]]
+id = "runtime-error-codes"
+steward = "runtime"
+severity = "P0"
+verification = "machine"
+enforced_by = "error-codes"
+statement = "Every PounceError raise uses a literal POUNCE_* code."
+
+[[invariant]]
+id = "protocols-sans-io"
+steward = "protocols"
+severity = "P0"
+verification = "none"
+statement = "Sans-I/O handlers return frozen events; malformed input raises ParseError with a literal POUNCE_PARSE_* code."
+
+[[invariant]]
+id = "asgi-scope-authority"
+steward = "asgi"
+severity = "P0"
+verification = "none"
+statement = "Tenant-facing host, scheme, and client stay aligned across H1, H2, H3, and WebSocket when proxy trust is on."
+
+[[invariant]]
+id = "net-h3-tls"
+steward = "net"
+severity = "P0"
+verification = "none"
+statement = "HTTP/3 requires a certificate and key and is rejected on a Unix socket."
+
+[[invariant]]
+id = "templates-mode-parity"
+steward = "templates"
+severity = "P1"
+verification = "none"
+statement = "Pretty, JSON, text, plain, and non-TTY modes carry the same facts when the mode can show them."
+
+[[invariant]]
+id = "tests-default-suite"
+steward = "tests"
+severity = "P1"
+verification = "none"
+statement = "Default pytest deselects benchmark, and issue-closing tests use @pytest.mark.issue."
+
+[[invariant]]
+id = "docs-troubleshooting"
+steward = "docs"
+severity = "P0"
+verification = "machine"
+enforced_by = "troubleshooting-catalog"
+statement = "Every emitted POUNCE_* code has a troubleshooting catalog entry."
+
+[[invariant]]
+id = "examples-h3-prototype"
+steward = "examples"
+severity = "P1"
+verification = "none"
+statement = "HTTP/3 examples stay labeled optional-limited prototypes."
+
+[[invariant]]
+id = "benchmarks-artifacts"
+steward = "benchmarks"
+severity = "P0"
+verification = "none"
+statement = "A public number needs an artifact matching benchmarks/artifact-schema.json, or a snapshot caveat."
+
+[[invariant]]
+id = "site-release-notes"
+steward = "site"
+severity = "P1"
+verification = "none"
+statement = "make gh-release publishes the notes in site/content/releases/."
+
+[[invariant]]
+id = "plan-does-not-override"
+steward = "plan"
+severity = "P1"
+verification = "none"
+statement = "A plan does not override a failing test, an ADR, or docs/design/core-contract.md."
+
+[[invariant]]
+id = "github-gil-matrix"
+steward = "github"
+severity = "P0"
+verification = "none"
+statement = "CI runs 3.14t with the GIL off and stock 3.14 for process workers."
+
+[[invariant]]
+id = "pyinstaller-hook-entry"
+steward = "pyinstaller"
+severity = "P1"
+verification = "none"
+statement = "The pyinstaller40 hook-dirs entry point stays pounce._pyinstaller:get_hook_dirs."
