@@ -225,7 +225,7 @@ def _bodies(responses: list[Response]) -> list[bytes]:
     return [r.body for r in responses]
 
 
-@pytest.mark.issue(340)
+@pytest.mark.issue(342)
 @pytest.mark.asyncio
 async def test_two_gets_in_one_write() -> None:
     """Scenario A: two pipelined GETs arrive in a single read."""
@@ -235,7 +235,7 @@ async def test_two_gets_in_one_write() -> None:
     assert _bodies(responses) == [b"GET /a 0", b"GET /b 0"]
 
 
-@pytest.mark.issue(340)
+@pytest.mark.issue(342)
 @pytest.mark.asyncio
 async def test_post_with_body_and_get_in_one_write() -> None:
     """Scenario B: a complete POST and the next GET share one read."""
@@ -245,7 +245,7 @@ async def test_post_with_body_and_get_in_one_write() -> None:
     assert _bodies(responses) == [b"POST /submit 37", b"GET /next 0"]
 
 
-@pytest.mark.issue(340)
+@pytest.mark.issue(342)
 @pytest.mark.asyncio
 async def test_early_303_then_body_coalesced_with_get() -> None:
     """Scenario C: after an early 303, the body tail and the GET arrive together.
@@ -269,7 +269,7 @@ async def test_early_303_then_body_coalesced_with_get() -> None:
     assert responses[1].body == b"GET /done 0"
 
 
-@pytest.mark.issue(340)
+@pytest.mark.issue(342)
 @pytest.mark.asyncio
 async def test_early_303_then_body_then_delayed_get() -> None:
     """Scenario D: the GET arrives on a later read than the body tail."""
@@ -288,7 +288,7 @@ async def test_early_303_then_body_then_delayed_get() -> None:
     assert responses[1].body == b"GET /done 0"
 
 
-@pytest.mark.issue(340)
+@pytest.mark.issue(342)
 @pytest.mark.asyncio
 async def test_follow_up_split_mid_header_after_coalesced_tail() -> None:
     """The follow-up's head is split: half buffered with the body, half later."""
@@ -307,6 +307,7 @@ async def test_follow_up_split_mid_header_after_coalesced_tail() -> None:
     assert [r.status for r in responses] == [303, 200]
 
 
+@pytest.mark.issue(342)
 @pytest.mark.parametrize("count", [3, 10, 50])
 @pytest.mark.asyncio
 async def test_pipelined_requests_answered_in_order(count: int) -> None:
@@ -340,6 +341,7 @@ _request_specs = st.lists(
 )
 
 
+@pytest.mark.issue(342)
 @settings(
     max_examples=60,
     deadline=None,

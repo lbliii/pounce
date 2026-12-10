@@ -64,7 +64,7 @@ def _read_responses(sock: socket.socket, count: int) -> list[bytes]:
     return bodies
 
 
-@pytest.mark.issue(340)
+@pytest.mark.issue(342)
 @pytest.mark.parametrize("worker_mode", ["async", "sync"])
 def test_pipelined_requests_in_one_segment_are_all_answered(worker_mode: str) -> None:
     stream = _request("GET", "/a") + _request("POST", "/b", b"x" * 100) + _request("GET", "/c")
