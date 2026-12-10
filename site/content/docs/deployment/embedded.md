@@ -94,7 +94,7 @@ The `pyinstaller40` entry point `pounce._pyinstaller:get_hook_dirs` points
 PyInstaller at `hook-pounce.py`. That hook collects pounce data files,
 including Kida templates used by `Server.run`, and copies `bengal-pounce`
 metadata. When a frozen bundle still has no distribution metadata,
-`pounce.__version__` uses the version shipped in `pounce._version` instead of
+`pounce.__version__` uses the version shipped in `pounce.version` instead of
 a dev placeholder.
 
 ## See Also

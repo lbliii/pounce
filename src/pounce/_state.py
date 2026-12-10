@@ -16,7 +16,6 @@ Usage from server.py / supervisor.py::
 
 """
 
-import contextvars
 import logging
 import os
 import sys
@@ -29,18 +28,9 @@ from milo import Action
 from milo.state import Store
 
 from pounce.config import ServerConfig
-from pounce.display import DisplayConfig
+from pounce.display import DisplayConfig, lifecycle_render_suppressed
 
 logger = logging.getLogger("pounce")
-
-# Embedded servers set this so lifecycle actions do not create the milo store.
-# Store construction imports Kida to size its saga pool, and the store is
-# process-global operator state for Server.run banners.
-_render_suppressed: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "pounce_suppress_lifecycle_render",
-    default=False,
-)
-
 
 # ── Action type constants ────────────────────────────────
 
@@ -181,7 +171,7 @@ def _render_middleware(dispatch_fn, get_state):
 
     def wrapper(action):
         result = dispatch_fn(action)
-        if not action.type.startswith("@@") and not _render_suppressed.get():
+        if not action.type.startswith("@@") and not lifecycle_render_suppressed():
             _render_action(action)
         return result
 
@@ -528,21 +518,6 @@ def _get_store() -> Store:
         return _store
 
 
-def suppress_lifecycle_render(enabled: bool) -> contextvars.Token[bool]:
-    """Skip lifecycle dispatch on this context.
-
-    ``Server.run`` uses this for the in-process embedded path. Dispatch would
-    create the process-global lifecycle store, which imports Kida. Quiet mode
-    keeps that store untouched and does not render templates.
-    """
-    return _render_suppressed.set(enabled)
-
-
-def reset_lifecycle_render(token: contextvars.Token[bool]) -> None:
-    """Restore lifecycle rendering after :func:`suppress_lifecycle_render`."""
-    _render_suppressed.reset(token)
-
-
 def dispatch(action_type: str, **payload: Any) -> None:
     """Dispatch a lifecycle action to the server store.
 
@@ -552,7 +527,8 @@ def dispatch(action_type: str, **payload: Any) -> None:
         dispatch("SHUTDOWN_COMPLETE")
 
     """
-    if _render_suppressed.get():
+    # Quiet Server.run sets this so startup does not build the Kida-backed store.
+    if lifecycle_render_suppressed():
         return
     _get_store().dispatch(Action(action_type, payload=payload if payload else None))
 

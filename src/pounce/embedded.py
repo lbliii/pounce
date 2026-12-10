@@ -19,8 +19,7 @@ from collections.abc import Collection
 from dataclasses import replace
 from typing import Any, cast
 
-from pounce._middleware import Middleware, Response
-from pounce._types import ASGIApp
+from pounce import ASGIApp, Middleware, Response
 from pounce.config import ServerConfig
 from pounce.server import Server
 

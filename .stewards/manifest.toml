@@ -180,6 +180,15 @@ guardrails = [
   "Package changes keep a changelog fragment unless the PR is draft or labeled skip-changelog.",
 ]
 
+[[steward]]
+id = "pyinstaller"
+path = "src/pounce/_pyinstaller/AGENTS.md"
+scope = "Owns `src/pounce/_pyinstaller/` hook discovery for frozen bundles."
+guardrails = [
+  "PyInstaller loads hook-pounce.py by path; do not import that file as a module.",
+  "The hook collects pounce data files and bengal-pounce metadata.",
+]
+
 [[invariant]]
 id = "root-ruff"
 steward = "root"
@@ -321,3 +330,10 @@ steward = "github"
 severity = "P0"
 verification = "none"
 statement = "CI runs 3.14t with the GIL off and stock 3.14 for process workers."
+
+[[invariant]]
+id = "pyinstaller-hook-entry"
+steward = "pyinstaller"
+severity = "P1"
+verification = "none"
+statement = "The pyinstaller40 hook-dirs entry point stays pounce._pyinstaller:get_hook_dirs."

@@ -43,13 +43,16 @@ from pounce._state import (
     SHUTDOWN_START,
     SHUTDOWN_TIMEOUT,
     dispatch,
-    reset_lifecycle_render,
-    suppress_lifecycle_render,
 )
 from pounce._types import ASGIApp
 from pounce.asgi.lifespan import run_lifespan
 from pounce.config import ServerConfig
-from pounce.display import CliDisplayOverrides, resolve_display_config
+from pounce.display import (
+    CliDisplayOverrides,
+    reset_lifecycle_render,
+    resolve_display_config,
+    suppress_lifecycle_render,
+)
 from pounce.lifecycle import LifecycleCollector
 from pounce.logging import configure_logging
 from pounce.net.listener import (

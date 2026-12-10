@@ -147,7 +147,7 @@ print(__version__)  # e.g., "0.2.0"
 
 The installed package version. `importlib.metadata` supplies it when the
 `bengal-pounce` distribution is present. Frozen bundles that omit that
-metadata receive the version shipped in `pounce._version`, which matches the
+metadata receive the version shipped in `pounce.version`, which matches the
 packaged release.
 
 ## Middleware

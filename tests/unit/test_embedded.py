@@ -66,7 +66,7 @@ class TestExports:
 class TestVersionFallback:
     def test_baked_version_matches_pyproject(self) -> None:
         import pounce
-        from pounce._version import __version__ as baked
+        from pounce.version import __version__ as baked
 
         expected = _pyproject_version()
         assert baked == expected

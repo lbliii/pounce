@@ -43,7 +43,7 @@ try:
 except PackageNotFoundError:
     # Frozen bundles often omit dist-info unless the PyInstaller hook copied
     # it. The shipped fallback matches pyproject.toml; tests keep them aligned.
-    from pounce._version import __version__ as _baked_version
+    from pounce.version import __version__ as _baked_version
 
     __version__ = _baked_version
 
@@ -67,6 +67,9 @@ from pounce._static import StaticFiles, create_static_handler  # noqa: E402
 from pounce._types import ASGIApp, Receive, Scope, Send  # noqa: E402
 from pounce.config import ServerConfig  # noqa: E402
 from pounce.display import DisplayConfig  # noqa: E402
+
+# ASGIApp, Middleware, and Response are already bound. embedded.py imports
+# them from this package while this module is still initializing.
 from pounce.embedded import EmbeddedServer, embedded  # noqa: E402
 from pounce.lifecycle import (  # noqa: E402
     BufferedCollector,
