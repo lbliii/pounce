@@ -2,10 +2,16 @@
 Programmatic server control — start, serve, and shut down from code.
 
 Most examples use ``pounce serve --app myapp:app`` on the command line.  This
-example
-shows the ``pounce.Server`` class directly, which is useful for:
+example shows the ``pounce.Server`` class directly. ``Server.run()`` blocks in
+the foreground, installs signal handlers, and prints the startup banner,
+including ``POUNCE_APP_NAME``, ``POUNCE_APP_TAGLINE``, ``POUNCE_APP_VERSION``,
+and ``POUNCE_SIGNAGE``.
 
-- **Embedding** pounce inside a larger application
+In-process hosts that need a ready signal and ``stop()`` should use
+``pounce.embedded`` (see ``examples/embedded_server.py``). This example is the
+foreground ``Server.run()`` path:
+
+- **Foreground serving** — ``Server.run()`` blocks until shutdown
 - **Testing** — start a real server, hit it with HTTP, then shut it down
 - **Graceful shutdown** — call ``server.shutdown()`` from any thread
 

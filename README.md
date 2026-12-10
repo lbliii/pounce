@@ -71,6 +71,23 @@ Pounce achieves compatibility through correct ASGI 3.0 implementation — no fra
 
 ---
 
+## In-process embedding
+
+Desktop and tool hosts can serve one async worker inside the current process:
+
+```python
+import pounce
+
+with pounce.embedded(app) as server:
+    print(server.url)
+```
+
+`start()` returns after lifespan startup and `pounce.worker.startup` have finished and the listener accepts connections. Startup failures raise the original exception. `stop()` drains a stream that finishes on `pounce.worker.draining` and joins the server thread within `shutdown_timeout`. This helper does not install signal handlers, print a startup banner, or import Kida. It leaves reload and HTTP/3 off. `Server.run()` still prints banners and still honors `POUNCE_APP_NAME`, `POUNCE_APP_TAGLINE`, `POUNCE_APP_VERSION`, and `POUNCE_SIGNAGE`.
+
+See the [embedded server guide](site/content/docs/deployment/embedded.md).
+
+---
+
 ## Performance
 
 Pounce is designed to make the pure-Python request path competitive while keeping

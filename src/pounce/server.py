@@ -47,7 +47,12 @@ from pounce._state import (
 from pounce._types import ASGIApp
 from pounce.asgi.lifespan import run_lifespan
 from pounce.config import ServerConfig
-from pounce.display import CliDisplayOverrides, resolve_display_config
+from pounce.display import (
+    CliDisplayOverrides,
+    reset_lifecycle_render,
+    resolve_display_config,
+    suppress_lifecycle_render,
+)
 from pounce.lifecycle import LifecycleCollector
 from pounce.logging import configure_logging
 from pounce.net.listener import (
@@ -105,11 +110,16 @@ class Server:
         "_async_shutdown",
         "_bound_addr",
         "_config",
+        "_drain_reason",
+        "_install_signal_handlers",
         "_lifecycle_collector",
         "_loop",
+        "_quiet",
         "_shutdown_event",
         "_ssl_context",
         "_started_event",
+        "_startup_error",
+        "_startup_failed",
         "_supervisor",
         "_sync_app",
     )
@@ -123,6 +133,9 @@ class Server:
         lifecycle_collector: LifecycleCollector | None = None,
         sync_app: SyncApp | None = None,
         cli_display: CliDisplayOverrides | None = None,
+        quiet: bool = False,
+        install_signal_handlers: bool = True,
+        drain_reason: str = "shutdown",
     ) -> None:
         validate_subinterpreter_app_path(config.worker_mode, app_path)
         resolved_display = resolve_display_config(
@@ -142,6 +155,11 @@ class Server:
         self._ssl_context = None
         self._shutdown_event = threading.Event()
         self._started_event = threading.Event()
+        self._startup_failed = threading.Event()
+        self._startup_error: BaseException | None = None
+        self._quiet = quiet
+        self._install_signal_handlers = install_signal_handlers
+        self._drain_reason = drain_reason
         self._bound_addr: tuple[str, int] | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._async_shutdown: asyncio.Event | None = None
@@ -163,25 +181,35 @@ class Server:
         10. Close socket(s)
 
         """
-        configure_logging(self._config)
-        self._apply_integrations()
+        self._startup_error = None
+        self._startup_failed.clear()
+        # Embedded hosts opt out of Kida banners. The flag is set before any
+        # dispatch so READY and SHUTDOWN stay on the logging module only.
+        render_token = suppress_lifecycle_render(True) if self._quiet else None
+        try:
+            configure_logging(self._config)
+            self._apply_integrations()
 
-        effective_workers = self._config.resolve_workers()
-        mode = detect_worker_mode()
-        if self._config.worker_mode == "subinterpreter":
-            mode = WorkerMode.SUBINTERPRETER
-        self._log_worker_mode_notice(mode)
+            effective_workers = self._config.resolve_workers()
+            mode = detect_worker_mode()
+            if self._config.worker_mode == "subinterpreter":
+                mode = WorkerMode.SUBINTERPRETER
+            self._log_worker_mode_notice(mode)
 
-        # Create TLS context if certificate is configured
-        if is_tls_configured(self._config):
-            self._ssl_context = create_tls_context(self._config)
+            # Create TLS context if certificate is configured
+            if is_tls_configured(self._config):
+                self._ssl_context = create_tls_context(self._config)
 
-        self._print_banner(effective_workers, mode)
+            if not self._quiet:
+                self._print_banner(effective_workers, mode)
 
-        if effective_workers == 1 and mode is not WorkerMode.SUBINTERPRETER:
-            self._run_single()
-        else:
-            self._run_multi(effective_workers, mode)
+            if effective_workers == 1 and mode is not WorkerMode.SUBINTERPRETER:
+                self._run_single()
+            else:
+                self._run_multi(effective_workers, mode)
+        finally:
+            if render_token is not None:
+                reset_lifecycle_render(render_token)
 
     def shutdown(self) -> None:
         """Request graceful shutdown. Thread-safe and idempotent.
@@ -303,8 +331,9 @@ class Server:
                 actual_addr = sock.getsockname()
                 udp_sock = self._create_udp_listener_if_h3(actual_addr)
 
-                dispatch(READY, host=actual_addr[0], port=actual_addr[1], uds=self._config.uds)
-
+                # READY comes from _run_single_async after lifespan and worker
+                # startup. Emitting it here showed Ready at bind and again
+                # after startup (issue #338).
                 try:
                     asyncio.run(self._run_single_async(sock, udp_sock))
                 except KeyboardInterrupt:
@@ -345,28 +374,32 @@ class Server:
         if self._shutdown_event.is_set():
             self._async_shutdown.set()
 
-        def _force_exit() -> None:
-            """Second signal — exit immediately without waiting for drain."""
-            logger.info("Second signal received — forcing immediate exit")
-            os._exit(1)
-
-        def _on_signal() -> None:
-            """Set both events so shutdown() and signal paths converge."""
-            self._shutdown_event.set()
-            if self._async_shutdown is not None:
-                self._async_shutdown.set()
-            # Replace with force-exit handler so second Ctrl+C exits immediately
-            for sig in (signal.SIGINT, signal.SIGTERM):
-                with contextlib.suppress(NotImplementedError, RuntimeError):
-                    loop.remove_signal_handler(sig)
-                    loop.add_signal_handler(sig, _force_exit)
-
         # Install signal handlers (main thread only).
         # NotImplementedError: Windows.
         # RuntimeError: non-main thread or non-main interpreter (Python 3.14t).
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            with contextlib.suppress(NotImplementedError, RuntimeError):
-                loop.add_signal_handler(sig, _on_signal)
+        # In-process hosts set install_signal_handlers=False so a GUI thread
+        # keeps SIGINT and SIGTERM.
+        if self._install_signal_handlers:
+
+            def _force_exit() -> None:
+                """Second signal — exit immediately without waiting for drain."""
+                logger.info("Second signal received — forcing immediate exit")
+                os._exit(1)
+
+            def _on_signal() -> None:
+                """Set both events so shutdown() and signal paths converge."""
+                self._shutdown_event.set()
+                if self._async_shutdown is not None:
+                    self._async_shutdown.set()
+                # Replace with force-exit handler so second Ctrl+C exits immediately
+                for sig in (signal.SIGINT, signal.SIGTERM):
+                    with contextlib.suppress(NotImplementedError, RuntimeError):
+                        loop.remove_signal_handler(sig)
+                        loop.add_signal_handler(sig, _force_exit)
+
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                with contextlib.suppress(NotImplementedError, RuntimeError):
+                    loop.add_signal_handler(sig, _on_signal)
 
         # Note: SIGHUP not applicable in single-worker mode (no reload needed)
 
@@ -387,6 +420,7 @@ class Server:
             # "worker" sharing the main event loop.  Send the scope so
             # @app.on_worker_startup hooks fire just like multi-worker.
             startup_ok = True
+            hook_error: Exception | None = None
             try:
                 await asyncio.wait_for(
                     self._app(
@@ -396,15 +430,17 @@ class Server:
                     ),
                     timeout=self._config.startup_timeout,
                 )
-            except TimeoutError:
+            except TimeoutError as exc:
                 startup_ok = False
+                hook_error = exc
                 logger.warning(
                     "Worker startup hook timed out after %.1fs"
                     " — the pounce.worker.startup hook did not complete in time",
                     self._config.startup_timeout,
                 )
-            except Exception:
+            except Exception as exc:
                 startup_ok = False
+                hook_error = exc
                 logger.warning(
                     "Worker startup hook raised — if this is unexpected, check your app",
                     exc_info=True,
@@ -413,6 +449,8 @@ class Server:
             # Fail-loud opt-in (issue #65): refuse to serve if the hook failed.
             # The lifespan context still unwinds cleanly on return, so
             # lifespan.shutdown runs and run() exits without ever serving.
+            # The original hook exception is kept so in-process callers can
+            # re-raise it instead of a startup-timeout wrapper.
             if not startup_ok and self._config.worker_startup_failure == "shutdown":
                 logger.error(
                     "Worker startup hook failed and worker_startup_failure='shutdown' "
@@ -422,6 +460,8 @@ class Server:
                 if self._async_shutdown is not None:
                     self._async_shutdown.set()
                 self._loop = None
+                self._startup_error = hook_error
+                self._startup_failed.set()
                 raise WorkerError(
                     "Worker 0 startup hook failed; server did not become ready",
                     code="POUNCE_WORKER_STARTUP_FAILED",
@@ -429,7 +469,7 @@ class Server:
                         "Fix the pounce.worker.startup hook, or set "
                         "worker_startup_failure='ignore' to preserve compatibility."
                     ),
-                )
+                ) from hook_error
 
             server = await worker._listen()
 
@@ -448,6 +488,10 @@ class Server:
                     with contextlib.suppress(asyncio.CancelledError):
                         await h3_task
                 dispatch(SHUTDOWN_START)
+                # End keep-alive after the in-flight response. Without this,
+                # an SSE client that stays connected holds wait_closed() until
+                # shutdown_timeout even after the app finishes on drain.
+                worker._draining = True
                 timeout = self._config.shutdown_timeout
                 drain_deadline = asyncio.get_running_loop().time() + timeout
                 try:
@@ -457,7 +501,7 @@ class Server:
                                 "type": "pounce.worker.draining",
                                 "worker_id": 0,
                                 "generation": 0,
-                                "reason": "shutdown",
+                                "reason": self._drain_reason,
                                 "timeout": timeout,
                             },
                             _worker_lifecycle_receive,
@@ -482,6 +526,22 @@ class Server:
                     dispatch(SHUTDOWN_DRAINED)
                 except TimeoutError:
                     dispatch(SHUTDOWN_TIMEOUT, timeout=timeout)
+                    # Match the supervised worker: an open stream must not keep
+                    # the listener after the drain budget. abort_clients()
+                    # closes those transports so stop() can finish.
+                    logger.warning(
+                        "Shutdown timeout (%.1fs) with connections still open — closing them",
+                        timeout,
+                    )
+                    try:
+                        server.abort_clients()
+                    except (RuntimeError, OSError, ValueError):  # fmt: skip
+                        logger.debug(
+                            "abort_clients failed after the shutdown timeout",
+                            exc_info=True,
+                        )
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(server.wait_closed(), timeout=1.0)
 
                 # Per-worker shutdown — clean up worker-scoped resources
                 try:
@@ -610,14 +670,15 @@ class Server:
             # Run reload in executor to avoid blocking event loop
             loop.run_in_executor(None, supervisor.graceful_reload)
 
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            with contextlib.suppress(NotImplementedError, RuntimeError):
-                loop.add_signal_handler(sig, _on_signal)
+        if self._install_signal_handlers:
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                with contextlib.suppress(NotImplementedError, RuntimeError):
+                    loop.add_signal_handler(sig, _on_signal)
 
-        # Install SIGHUP handler for graceful reload (POSIX only)
-        if hasattr(signal, "SIGHUP"):
-            with contextlib.suppress(NotImplementedError, RuntimeError):
-                loop.add_signal_handler(signal.SIGHUP, _on_reload_signal)
+            # Install SIGHUP handler for graceful reload (POSIX only)
+            if hasattr(signal, "SIGHUP"):
+                with contextlib.suppress(NotImplementedError, RuntimeError):
+                    loop.add_signal_handler(signal.SIGHUP, _on_reload_signal)
 
         async with run_lifespan(self._app, self._config) as lifespan_state:
             # Set lifespan state on supervisor for worker injection

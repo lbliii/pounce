@@ -70,6 +70,9 @@ pounce = "pounce._cli:main"
 [project.entry-points."pytest11"]
 pounce = "pounce.testing"
 
+[project.entry-points.pyinstaller40]
+hook-dirs = "pounce._pyinstaller:get_hook_dirs"
+
 [project.urls]
 Homepage = "https://lbliii.github.io/pounce/"
 Documentation = "https://lbliii.github.io/pounce/"
@@ -80,7 +83,12 @@ Changelog = "https://github.com/lbliii/pounce/blob/main/CHANGELOG.md"
 where = ["src"]
 
 [tool.setuptools.package-data]
-pounce = ["py.typed", "templates/*.kida", "templates/components/*.kida"]
+pounce = [
+    "py.typed",
+    "templates/*.kida",
+    "templates/components/*.kida",
+    "_pyinstaller/hook-pounce.py",
+]
 
 # =============================================================================
 # Ruff — Linter & Formatter
@@ -92,7 +100,8 @@ pounce = ["py.typed", "templates/*.kida", "templates/components/*.kida"]
 [tool.ruff]
 line-length = 100
 target-version = "py314"
-extend-exclude = ["spikes"]
+# graphify_baseline.py is the shared code-factory tool, copied verbatim.
+extend-exclude = ["spikes", "scripts/graphify_baseline.py"]
 
 [tool.ruff.lint]
 select = [
@@ -129,6 +138,7 @@ ignore = [
 "examples/**/*.py" = ["T20", "S104", "S110"]                       # Allow print(), 0.0.0.0, and try-except-pass in examples
 "benchmarks/**/*.py" = ["T20", "S101", "S603", "S607"]            # Allow print(), assert, subprocess in benchmarks
 "src/pounce/_cli.py" = ["S603", "S607", "T20"]     # Subprocess calls for port diagnostics; print() for user-facing CLI output
+"src/pounce/_pyinstaller/hook-pounce.py" = ["N999"]  # PyInstaller requires hook-<package>.py
 "src/pounce/_bench.py" = ["T20", "S110", "S603", "S607"]  # Print output, try-except-pass, subprocess for benchmarks
 
 # =============================================================================
@@ -144,7 +154,16 @@ exclude = ["dist/", "build/", "tests/"]
 
 [tool.ty.analysis]
 # Optional deps that may not be installed in all environments
-allowed-unresolved-imports = ["rosettes", "zoomies", "zoomies.**", "bengal-zoomies", "uvicorn", "truststore"]
+allowed-unresolved-imports = [
+    "rosettes",
+    "zoomies",
+    "zoomies.**",
+    "bengal-zoomies",
+    "uvicorn",
+    "truststore",
+    "PyInstaller",
+    "PyInstaller.**",
+]
 
 [tool.ty.rules]
 unused-ignore-comment = "warn"

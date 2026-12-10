@@ -1,0 +1,1500 @@
+{
+  "schema": 1,
+  "findings": [
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._errors.LifespanError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._errors.PounceError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._errors.ReloadError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._errors.SupervisorError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._errors.TLSError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._importer.import_app",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._middleware.CORSMiddleware",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._middleware.Middleware",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._middleware.Response",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._middleware.SecurityHeadersMiddleware",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._static.StaticFiles",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._static.create_static_handler",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._types.Receive",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._types.Scope",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__init__.py",
+      "symbol": "pounce._types.Send",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/__main__.py",
+      "symbol": "pounce._cli.main",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._bench.register_bench_command",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._config_file.load_config_with_overrides",
+      "count": 3
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._config_schema._toml_value",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._config_schema.build_schema",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._config_schema.build_toml_template",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._config_schema.redacted_config_view",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._errors.LifespanError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._errors.PounceError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._errors.TLSError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._importer.import_app",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._init.InitError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._init.run_init",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._output",
+      "count": 4
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._output._get_env",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._output._render",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._output._write",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce._output.probe_optional_dep",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_cli.py",
+      "symbol": "pounce.display._VALID_SIGNAGE",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_config_schema.py",
+      "symbol": "pounce.config._IIC_SKIP_FIELDS",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_dictionary_endpoint.py",
+      "symbol": "pounce._compression.CompressionDictionary",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_dictionary_endpoint.py",
+      "symbol": "pounce._compression._match_pattern",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_drain.py",
+      "symbol": "pounce._errors.RequestTimeoutError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_drain.py",
+      "symbol": "pounce._health.build_health_response",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_drain.py",
+      "symbol": "pounce._timeouts.drain_with_timeout",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_fast_h1.py",
+      "symbol": "pounce._errors.ParseError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_fast_h1.py",
+      "symbol": "pounce.protocols._base.RequestReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._concurrency.race_first_completed",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._errors.RequestTimeoutError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._headers.get_header",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._priority.PriorityScheduler",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._priority.parse_priority",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._request_id.extract_or_generate",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._request_pipeline.is_trusted_peer",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._request_pipeline.log_request",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._request_pipeline.maybe_build_builtin_response",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._request_pipeline.negotiate_compressor",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._timeouts.drain_with_timeout",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._timing.ServerTiming",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._timing.elapsed_ms",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._timing.monotonic_ns",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce._ws_handler._permessage_deflate_offer",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce.asgi.bridge._sanitize_headers",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce.protocols._base.RequestReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce.protocols._base.WebSocketDataReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h2_handler.py",
+      "symbol": "pounce.protocols._base.WebSocketDisconnected",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._compression.CompressionDictionary",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._compression.Compressor",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._errors.RequestTimeoutError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._headers.get_header",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._request_id.extract_or_generate",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._request_pipeline.is_trusted_peer",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._request_pipeline.log_request",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._request_pipeline.maybe_build_builtin_response",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._request_pipeline.negotiate_compressor",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._timing.ServerTiming",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._timing.elapsed_ms",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._timing.monotonic_ns",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_h3_handler.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_headers.py",
+      "symbol": "pounce.protocols._base.RequestReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_importer.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_init.py",
+      "symbol": "pounce._config_schema.build_toml_template",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_introspect.py",
+      "symbol": "pounce._config_schema.redacted_config_view",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_introspect.py",
+      "symbol": "pounce._runtime.is_free_threaded_build",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_introspect.py",
+      "symbol": "pounce._runtime.is_gil_enabled",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_introspect.py",
+      "symbol": "pounce._runtime.resolve_worker_model",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_middleware.py",
+      "symbol": "pounce._types.Receive",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_middleware.py",
+      "symbol": "pounce._types.Send",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_middleware.py",
+      "symbol": "pounce.asgi.bridge._sanitize_headers",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_output.py",
+      "symbol": "pounce._runtime.detect_worker_mode",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_output.py",
+      "symbol": "pounce._runtime.resolve_worker_execution_mode",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_proxy.py",
+      "symbol": "pounce._headers.strip_crlf",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_reload.py",
+      "symbol": "pounce._state.RELOAD_DETECTED",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_reload.py",
+      "symbol": "pounce._state.dispatch",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_request_id.py",
+      "symbol": "pounce._headers.strip_crlf",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_request_pipeline.py",
+      "symbol": "pounce._compression.CompressionDictionary",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_request_pipeline.py",
+      "symbol": "pounce._compression.Compressor",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_request_pipeline.py",
+      "symbol": "pounce._compression.create_compressor",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_request_pipeline.py",
+      "symbol": "pounce._compression.negotiate_dictionary",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_request_pipeline.py",
+      "symbol": "pounce._compression.negotiate_encoding",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_request_pipeline.py",
+      "symbol": "pounce._dictionary_endpoint.build_dictionary_response",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_request_pipeline.py",
+      "symbol": "pounce._headers.get_header",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_request_pipeline.py",
+      "symbol": "pounce._health.build_health_response",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_request_pipeline.py",
+      "symbol": "pounce._introspect.build_introspect_response",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_request_pipeline.py",
+      "symbol": "pounce._request_id.extract_or_generate",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_request_pipeline.py",
+      "symbol": "pounce.protocols._base.RequestReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_runtime.py",
+      "symbol": "pounce._errors.SupervisorError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_sendfile.py",
+      "symbol": "pounce._timeouts.drain_with_timeout",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_sendfile.py",
+      "symbol": "pounce._timeouts.wait_for_write",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_sentry.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_state.py",
+      "symbol": "pounce._output._is_pretty",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_state.py",
+      "symbol": "pounce._output._render",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_state.py",
+      "symbol": "pounce._output._write",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_static.py",
+      "symbol": "pounce._compression.accepted_encodings",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_static.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_static.py",
+      "symbol": "pounce._types.Receive",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_static.py",
+      "symbol": "pounce._types.Send",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_timeouts.py",
+      "symbol": "pounce._errors.RequestTimeoutError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_ws_handler.py",
+      "symbol": "pounce._concurrency.race_first_completed",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_ws_handler.py",
+      "symbol": "pounce._headers.get_header",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_ws_handler.py",
+      "symbol": "pounce._timeouts.drain_with_timeout",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_ws_handler.py",
+      "symbol": "pounce._timing.elapsed_ms",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_ws_handler.py",
+      "symbol": "pounce._timing.monotonic_ns",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_ws_handler.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_ws_handler.py",
+      "symbol": "pounce.protocols._base.RequestReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_ws_handler.py",
+      "symbol": "pounce.protocols._base.WebSocketDataReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_ws_handler.py",
+      "symbol": "pounce.protocols._base.WebSocketDisconnected",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/accept_distributor.py",
+      "symbol": "pounce._drain.write_drain_503_sync",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/accept_distributor.py",
+      "symbol": "pounce._drain.write_drain_response_sync",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/_scope.py",
+      "symbol": "pounce.protocols._base.RequestReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce._compression.Compressor",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce._compression.should_compress_body",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce._headers.get_header",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce._proxy.apply_proxy_headers",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce._sendfile.SendfileCallable",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce._sendfile.SendfileRegion",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce._timeouts.drain_with_timeout",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce._timing.ServerTiming",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce._types.Receive",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce._types.Send",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce.protocols._base.BodyReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce.protocols._base.ProtocolHandler",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/bridge.py",
+      "symbol": "pounce.protocols._base.RequestReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h2_bridge.py",
+      "symbol": "pounce._compression.Compressor",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h2_bridge.py",
+      "symbol": "pounce._compression.should_compress_body",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h2_bridge.py",
+      "symbol": "pounce._headers.get_header",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h2_bridge.py",
+      "symbol": "pounce._priority.PriorityScheduler",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h2_bridge.py",
+      "symbol": "pounce._proxy.apply_proxy_headers",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h2_bridge.py",
+      "symbol": "pounce._timeouts.drain_with_timeout",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h2_bridge.py",
+      "symbol": "pounce._timeouts.receive_with_timeout",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h2_bridge.py",
+      "symbol": "pounce._timing.ServerTiming",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h2_bridge.py",
+      "symbol": "pounce._types.Receive",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h2_bridge.py",
+      "symbol": "pounce._types.Send",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h2_bridge.py",
+      "symbol": "pounce.protocols._base.RequestReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h3_bridge.py",
+      "symbol": "pounce._compression.Compressor",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h3_bridge.py",
+      "symbol": "pounce._compression.should_compress_body",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h3_bridge.py",
+      "symbol": "pounce._headers.get_header",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h3_bridge.py",
+      "symbol": "pounce._proxy.apply_proxy_headers",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h3_bridge.py",
+      "symbol": "pounce._timeouts.receive_with_timeout",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h3_bridge.py",
+      "symbol": "pounce._timing.ServerTiming",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h3_bridge.py",
+      "symbol": "pounce._types.Receive",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/h3_bridge.py",
+      "symbol": "pounce._types.Send",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/lifespan.py",
+      "symbol": "pounce._errors.LifespanError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/lifespan.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/sync_bridge.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/ws_bridge.py",
+      "symbol": "pounce._proxy.apply_proxy_headers",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/ws_bridge.py",
+      "symbol": "pounce._timeouts.drain_with_timeout",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/ws_bridge.py",
+      "symbol": "pounce._types.Receive",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/ws_bridge.py",
+      "symbol": "pounce._types.Send",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/asgi/ws_bridge.py",
+      "symbol": "pounce.protocols._base.RequestReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/async_pool.py",
+      "symbol": "pounce._compression.Compressor",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/async_pool.py",
+      "symbol": "pounce._compression.create_compressor",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/async_pool.py",
+      "symbol": "pounce._compression.negotiate_encoding",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/async_pool.py",
+      "symbol": "pounce._errors.RequestTimeoutError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/async_pool.py",
+      "symbol": "pounce._headers.get_header",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/async_pool.py",
+      "symbol": "pounce._timeouts.drain_with_timeout",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/async_pool.py",
+      "symbol": "pounce._timing.elapsed_ms",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/async_pool.py",
+      "symbol": "pounce._timing.monotonic_ns",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/async_pool.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/async_pool.py",
+      "symbol": "pounce._ws_handler.handle_websocket",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/async_pool.py",
+      "symbol": "pounce.protocols._base.RequestReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/config.py",
+      "symbol": "pounce._middleware.Middleware",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/config.py",
+      "symbol": "pounce._runtime.default_worker_count",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/config.py",
+      "symbol": "pounce._runtime.has_subinterpreters",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/config.py",
+      "symbol": "pounce.display._VALID_SIGNAGE",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/h3_worker.py",
+      "symbol": "pounce._cpu_affinity.maybe_pin_worker",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/h3_worker.py",
+      "symbol": "pounce._h3_handler._make_zero_rtt_policy",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/h3_worker.py",
+      "symbol": "pounce._h3_handler.create_zoomies_datagram_protocol_factory",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/h3_worker.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/lifecycle.py",
+      "symbol": "pounce._timing.monotonic_ns",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/logging.py",
+      "symbol": "pounce._output",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/logging.py",
+      "symbol": "pounce._output._render",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/net/tls.py",
+      "symbol": "pounce._errors.TLSError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/protocols/h1.py",
+      "symbol": "pounce._errors.ParseError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/protocols/h1.py",
+      "symbol": "pounce._sendfile.SendfileRegion",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._errors.WorkerError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._h3_handler._make_zero_rtt_policy",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._h3_handler.create_zoomies_datagram_protocol_factory",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._importer.reimport_app",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._metrics_handler.wrap_app_with_metrics",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._middleware.MiddlewareStack",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._otel.configure_otel",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._otel.is_otel_available",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._rate_limiter.RateLimiter",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._rate_limiter.create_rate_limit_wrapper",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._reload.watch_for_changes",
+      "count": 2
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._request_queue.QueueMetrics",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._request_queue.RequestQueue",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._request_queue.create_queue_wrapper",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._runtime.WorkerMode",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._runtime.detect_worker_mode",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._runtime.is_gil_enabled",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._runtime.resolve_worker_model",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._runtime.validate_subinterpreter_app_path",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._sentry.create_sentry_wrapper",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._sentry.init_sentry",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._sentry.is_sentry_available",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._state.BANNER",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._state.READY",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._state.RELOAD_FAILED",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._state.RELOAD_START",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._state.SHUTDOWN_COMPLETE",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._state.SHUTDOWN_DRAINED",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._state.SHUTDOWN_START",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._state.SHUTDOWN_TIMEOUT",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._state.dispatch",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._static.StaticFiles",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._static.StaticMount",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce.worker._worker_lifecycle_receive",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/server.py",
+      "symbol": "pounce.worker._worker_lifecycle_send",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._errors.SupervisorError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._errors.WorkerError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._importer.reimport_app",
+      "count": 2
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._runtime.WorkerMode",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._runtime.detect_worker_mode",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._runtime.resolve_worker_execution_mode",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._runtime.validate_subinterpreter_app_path",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._state.READY",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._state.RELOAD_COMPLETE",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._state.RELOAD_FAILED",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._state.RELOAD_START",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._state.SUPERVISOR_ALL_STOPPED",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._state.SUPERVISOR_SHUTDOWN",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._state.SUPERVISOR_STARTING",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._state.WORKER_CRASHED",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._state.WORKER_MAX_RESTARTS",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._state.WORKER_STARTED",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._state.dispatch",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/supervisor.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._compression.CompressionDictionary",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._compression.Compressor",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._cpu_affinity.maybe_pin_worker",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._dictionary_endpoint.use_as_dictionary_headers",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._drain.write_drain_response_sync",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._fast_h1.ParseError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._fast_h1.parse_request",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._request_pipeline.BuiltinResponse",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._request_pipeline.log_request",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._request_pipeline.maybe_build_builtin_response",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._request_pipeline.negotiate_compressor_from_meta",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._request_pipeline.prepare_request",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._response_frame._STATUS_REASONS",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._response_frame.get_date_header_bytes",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._response_frame.serialize_raw_response_parts",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._timing.elapsed_ms",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._timing.monotonic_ns",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/sync_worker.py",
+      "symbol": "pounce.protocols._base.RequestReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/testing.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._concurrency.cancel_and_drain",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._concurrency.wait_first_completed",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._cpu_affinity.maybe_pin_worker",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._debug.create_debug_error_response",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._dictionary_endpoint.use_as_dictionary_headers",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._drain.write_drain_response_async",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._errors.ParseError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._errors.RequestTimeoutError",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._h2_handler.handle_h2_connection",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._headers.is_websocket_upgrade",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._otel.RequestSpanManager",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._otel.flush_otel",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._output",
+      "count": 2
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._profile.ProfileCollector",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._profile.RequestProfile",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._request_pipeline.log_request",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._request_pipeline.maybe_build_builtin_response",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._request_pipeline.negotiate_compressor",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._request_pipeline.prepare_request",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._sendfile.can_use_sendfile",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._sendfile.create_sendfile_callable",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._timeouts.drain_with_timeout",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._timing.ServerTiming",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._timing.elapsed_ms",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._timing.monotonic_ns",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._types.ASGIApp",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._types.Receive",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._types.Send",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce._ws_handler.handle_websocket",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce.protocols._base.BodyReceived",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce.protocols._base.ConnectionClosed",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/worker.py",
+      "symbol": "pounce.protocols._base.RequestReceived",
+      "count": 1
+    }
+  ]
+}

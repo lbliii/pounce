@@ -48,6 +48,13 @@ Deploying Pounce safely behind Railway public networking.
 Keeping framework adapters aligned with Pounce's production contract.
 :::{/card}
 
+:::{card} Embedded Server
+:icon: monitor
+:link: ./embedded
+:description: In-process ready signal and stop for one async worker
+Desktop and tool hosts that serve inside the current process.
+:::{/card}
+
 :::{card} Compression
 :icon: minimize-2
 :link: ./compression

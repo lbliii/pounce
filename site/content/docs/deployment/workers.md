@@ -36,7 +36,9 @@ pounce serve --app myapp:app --workers 4
 
 ### Single Worker (workers=1)
 
-The server skips the supervisor entirely and runs the worker directly in the main thread. This is the lowest-overhead mode — no supervisor thread, no health monitoring. Good for development and low-traffic services.
+The server skips the supervisor entirely and runs the worker on the thread that calls `Server.run()`. The CLI uses the main thread. This is the lowest-overhead mode — no supervisor thread, no health monitoring. Good for development and low-traffic services.
+
+A desktop GUI keeps its event loop on the main thread. Run this same path as one async worker from a background thread with `workers=1` and `worker_mode="async"`. That layout does not extend to multiple workers, process workers, or subinterpreter workers in the GUI process. See [[docs/deployment/embedding|Framework Embedding]].
 
 ### Auto-Detect (workers=0)
 
@@ -113,6 +115,7 @@ threads instead of forked processes.
 | CPU-bound (computation) | `os.cpu_count()` (workers=0) |
 | I/O-bound (database, network) | `os.cpu_count() * 2` |
 | Development | `1` (single worker) |
+| Desktop GUI | one async worker (`worker_mode="async"`), GUI on the main thread |
 | Mixed | `os.cpu_count()` (start here, tune) |
 
 :::{tip}
