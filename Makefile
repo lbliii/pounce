@@ -4,7 +4,7 @@
 PYTHON_VERSION ?= 3.14t
 VENV_DIR ?= .venv
 
-.PHONY: all help setup install test lint format ty clean build publish release gh-release
+.PHONY: all help setup install test lint format format-check ty preflight graphify-baseline clean build publish release gh-release
 
 all: help
 
@@ -19,7 +19,10 @@ help:
 	@echo "  make test       - Run the test suite"
 	@echo "  make lint       - Run lint, diagnostics, and architecture gates"
 	@echo "  make format     - Run ruff formatter"
+	@echo "  make format-check - Check ruff formatting"
 	@echo "  make ty         - Run ty type checker"
+	@echo "  make preflight  - Fast gates: ruff, format, import ratchets, ty, diagnostics"
+	@echo "  make graphify-baseline - Regenerate docs/audit/graphify-baseline.md"
 	@echo "  make build      - Build distribution packages"
 	@echo "  make publish    - Publish to PyPI (uses .env for token)"
 	@echo "  make release   - Build and publish in one step"
@@ -50,8 +53,24 @@ lint:
 format:
 	uv run ruff format .
 
+format-check:
+	uv run ruff format --check .
+
 ty:
-	uv run ty check src/pounce/
+	uv run ty check src/pounce
+
+preflight:
+	uv run ruff check .
+	uv run ruff format --check .
+	uv run python scripts/check_dependency_imports.py
+	uv run python scripts/check_internal_imports.py
+	uv run ty check src/pounce
+	bash scripts/check_silent_exceptions.sh src/pounce
+	uv run python scripts/lint_raise_messages.py
+	@echo "Preflight passed"
+
+graphify-baseline:
+	uv run python scripts/graphify_baseline.py --package src/pounce --graphify --out docs/audit/graphify-baseline.md
 
 # =============================================================================
 # Build & Release
