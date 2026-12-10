@@ -55,21 +55,6 @@ _HOME = b"home"
 _CHAT_BODY = b'{"message":"hello"}'
 _LAUNCH_BODY = b"body"
 
-_XFAIL_331 = (
-    "Issue #331 still fails on main: a streaming POST body is reported as "
-    "http.disconnect while the client waits for the reply. The repair is open PR #335."
-)
-_XFAIL_330 = (
-    "Issue #330 still fails on main: the keep-alive follow-up to an early 303 "
-    "does not complete. The repair is open PR #335."
-)
-
-_PROTOCOL_FAILURES = (
-    AssertionError,
-    TimeoutError,
-    OSError,
-    http.client.HTTPException,
-)
 
 pytestmark = pytest.mark.issue(333)
 
@@ -273,16 +258,6 @@ def beside_gui(work: Callable[[], None], *, timeout: float) -> None:
     if thread.is_alive():
         raise AssertionError("client work was still running after the main-thread loop")
     assert ticks >= 1
-
-
-def _run_or_xfail(work: Callable[[], None], *, timeout: float, reason: str) -> None:
-    """Run a #330/#331 sub-check. Expect-fail only when that sub-check fails."""
-    try:
-        beside_gui(work, timeout=timeout)
-    except GilEnabledError:
-        raise
-    except _PROTOCOL_FAILURES as exc:
-        pytest.xfail(f"{reason} ({type(exc).__name__}: {exc})")
 
 
 def _desktop_app(
@@ -635,11 +610,7 @@ def test_streaming_post_beside_main_thread_loop() -> None:
         _desktop_app(spurious_disconnect=spurious, chat_entered=chat_entered),
     ) as server:
         _assert_gil_off()
-        _run_or_xfail(
-            lambda: work(server),
-            timeout=8,
-            reason=_XFAIL_331,
-        )
+        beside_gui(lambda: work(server), timeout=8)
     _assert_gil_off()
 
 
@@ -668,11 +639,7 @@ def test_303_keepalive_follow_up_beside_main_thread_loop() -> None:
         _desktop_app(redirect_sent=redirect_sent, landed=landed),
     ) as server:
         _assert_gil_off()
-        _run_or_xfail(
-            lambda: work(server),
-            timeout=8,
-            reason=_XFAIL_330,
-        )
+        beside_gui(lambda: work(server), timeout=8)
     _assert_gil_off()
 
 
