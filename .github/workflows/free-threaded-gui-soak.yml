@@ -1,5 +1,7 @@
 # Nightly long form of tests/integration/test_free_threaded_gui.py.
-# The per-PR job in ci.yml runs the same soak for 2 seconds.
+# The per-PR job in ci.yml runs the same slope check at the default iteration
+# length. POUNCE_GUI_SOAK_SECONDS is the total traffic duration, warm-up and
+# measured iterations together. The 900 second pytest timeout covers 600.
 
 name: Free-threaded GUI soak
 
