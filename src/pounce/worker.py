@@ -9,8 +9,8 @@ connections, and its per-worker metrics.  The supervisor spawns workers as
 threads (nogil) or processes (GIL) — the worker does not know which.
 
 Connection flow (HTTP/1.1):
-    socket.accept() → H1Protocol.receive_data() → build_scope()
-    → negotiate_compression() → app(scope, receive, send) → access_log()
+    socket.accept() → _H1ReadOwner (sole socket reader) → H1Protocol
+    → build_scope() → app(scope, receive, send) → access_log()
 
 HTTP/2 and WebSocket connections are delegated to dedicated handler
 modules (``_h2_handler`` and ``_ws_handler``) to keep this file focused
@@ -20,6 +20,7 @@ on core lifecycle and HTTP/1.1 handling.
 
 import asyncio
 import contextlib
+import enum
 import logging
 import os
 import socket
@@ -34,7 +35,7 @@ from typing import Any, cast
 
 import h11
 
-from pounce._concurrency import cancel_and_drain, wait_first_completed
+from pounce._concurrency import wait_first_completed
 from pounce._cpu_affinity import maybe_pin_worker
 from pounce._dictionary_endpoint import use_as_dictionary_headers
 from pounce._drain import write_drain_response_async
@@ -83,6 +84,58 @@ from pounce.protocols._base import (
 from pounce.protocols.h1 import H1Protocol
 
 _DRAIN_HOOK_TIMEOUT = 1.0
+
+# One socket read is at most 64 KiB. The body queue holds this many events
+# before Queue.put blocks, which is what stops the read owner from calling
+# reader.read. Four chunks is 256 KiB of unread body waiting on the app.
+# The owner may already have parsed one further read that has not been
+# queued yet ("queue bound + one chunk").
+_H1_BODY_QUEUE_MAXSIZE = 4
+_READ_SIZE = 65536
+
+# An early response that never reads the body can still keep the connection
+# when the remainder is small (a short POST answered with 303). 64 KiB is
+# enough for that and small enough that an abandoned upload cannot pin the
+# worker. The cap is the unread remainder, not the whole body. A declared
+# remainder above the cap, a drain that grows past it, or a drain that
+# exceeds request_timeout closes the connection instead of cancelling the
+# read (#330). Chunked bodies have no declared size: they are drained up to
+# the same cap, and closed if they run past it.
+_EARLY_RESPONSE_DRAIN_LIMIT = 64 * 1024
+
+
+class _H1CyclePhase(enum.Enum):
+    """Per-cycle stages for one HTTP/1.1 connection.
+
+    A cycle ends only when the request and the response are both done.
+    These stay off the public lifecycle union; transitions are logged at
+    debug. RequestStarted and ResponseCompleted still mark the head and
+    the response on the collector.
+    """
+
+    REQUEST_HEAD = "request_head"
+    BODY_STREAMING = "body_streaming"
+    BODY_DRAINED = "body_drained"
+    BODY_ABANDONED = "body_abandoned"
+    RESPONSE_DONE = "response_done"
+    CYCLE_END = "cycle_end"
+
+
+def _is_chunked(headers: Sequence[tuple[bytes, bytes]]) -> bool:
+    """Return True when the request body is chunked."""
+    for name, value in headers:
+        if name.lower() == b"transfer-encoding" and b"chunked" in value.lower():
+            return True
+    return False
+
+
+async def _cancel_task(task: asyncio.Task[object]) -> None:
+    """Cancel a task and wait until it has left the event loop."""
+    if task.done():
+        return
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
 
 
 class _ConnectionProtocol(asyncio.StreamReaderProtocol):
@@ -166,6 +219,662 @@ def _request_body_expected(headers: Sequence[tuple[bytes, bytes]]) -> bool:
         if name.lower() == b"transfer-encoding" and value.strip().lower() != b"identity":
             return True
     return False
+
+
+class _H1ReadOwner:
+    """Sole reader of one HTTP/1.1 connection.
+
+    Invariants, in order:
+
+    - One reader per socket. Only this object awaits ``reader.read`` and
+      only it calls ``feed`` / ``receive_data`` / ``pull_events`` for
+      HTTP/1.1 requests. The ASGI app consumes a queue.
+    - Never await a socket read while h11 could still return something
+      other than ``need_data``. ``paused`` means finish the response,
+      ``start_new_cycle()``, then ``pull_events()`` again.
+    - ``pull_events()`` runs immediately after every cycle reset. A
+      pipelined follow-up already in h11 must not wait on the socket.
+    - A cycle ends only when the request and the response are both done.
+    - An early response with an unread body ends in a drain (up to
+      ``_EARLY_RESPONSE_DRAIN_LIMIT``, also bounded by ``request_timeout``)
+      or a close. The drain is not a task and is not cancelled (#330).
+    - A finished body never produces ``http.disconnect``. A real EOF does,
+      including while the app streams a response after the body completed.
+      ``peer_disconnected`` is that signal: this owner sets it when a read
+      returns EOF, and ``_ConnectionProtocol`` sets it when EOF arrives
+      while the owner is paused (queue full, or waiting out a response).
+
+    Empty ``receive_data(b"")`` is EOF to h11, not a flush. This owner
+    never sends it.
+    """
+
+    __slots__ = (
+        "_abandon",
+        "_body_bytes",
+        "_body_done",
+        "_chunked",
+        "_client",
+        "_client_str",
+        "_close_reason",
+        "_conn_id",
+        "_content_length",
+        "_disconnect",
+        "_peer_disconnected",
+        "_phase",
+        "_proto",
+        "_queue",
+        "_reader",
+        "_request_count",
+        "_reuse",
+        "_server",
+        "_timed_out",
+        "_worker",
+        "_writer",
+    )
+
+    def __init__(
+        self,
+        worker: Worker,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        proto: H1Protocol,
+        peer_disconnected: asyncio.Event,
+        *,
+        connection_id: int,
+        client: tuple[str, int],
+        server: tuple[str, int],
+        client_str: str,
+    ) -> None:
+        self._worker = worker
+        self._reader = reader
+        self._writer = writer
+        self._proto = proto
+        self._peer_disconnected = peer_disconnected
+        self._conn_id = connection_id
+        self._client = client
+        self._server = server
+        self._client_str = client_str
+        self._phase = _H1CyclePhase.REQUEST_HEAD
+        self._request_count = 0
+        self._close_reason = "complete"
+        self._queue: asyncio.Queue[BodyReceived] | None = None
+        self._disconnect: asyncio.Event | None = None
+        self._content_length: int | None = None
+        self._chunked = False
+        self._body_bytes = 0
+        self._body_done = False
+        self._abandon = False
+        self._reuse = True
+        self._timed_out = False
+
+    @property
+    def request_count(self) -> int:
+        """HTTP requests dispatched on this connection, including upgrades."""
+        return self._request_count
+
+    @property
+    def close_reason(self) -> str:
+        """Reason recorded on ConnectionCompleted."""
+        return self._close_reason
+
+    def _set_phase(self, phase: _H1CyclePhase) -> None:
+        if phase is self._phase:
+            return
+        self._worker._logger.debug("h1 cycle %s -> %s", self._phase.value, phase.value)
+        self._phase = phase
+
+    def _mark_peer_gone(self) -> None:
+        """One disconnect signal for a real EOF or read error.
+
+        A completed body must not call this. The ASGI receive path turns
+        the event into ``http.disconnect`` only after the body is done.
+        """
+        self._peer_disconnected.set()
+        if self._disconnect is not None:
+            self._disconnect.set()
+
+    def _response_should_close(self) -> bool:
+        """True when the response head must carry ``Connection: close``.
+
+        Called from the send path before h11 serializes the head. A known
+        remainder above the drain limit cannot be kept alive. A chunked
+        body has no declared size; force close only once this cycle has
+        already accepted more body bytes than the cap (the rest is unknown
+        and at least that large). Smaller unread bodies are drained.
+        """
+        if self._body_done:
+            return False
+        close = False
+        if self._content_length is not None:
+            remaining = self._content_length - self._body_bytes
+            close = remaining > _EARLY_RESPONSE_DRAIN_LIMIT
+        elif self._chunked and self._body_bytes > _EARLY_RESPONSE_DRAIN_LIMIT:
+            close = True
+        if close:
+            self._abandon = True
+            self._worker._logger.debug(
+                "h1 unread body exceeds drain limit (%d bytes); closing",
+                _EARLY_RESPONSE_DRAIN_LIMIT,
+            )
+        return close
+
+    def _response_is_complete(self) -> bool:
+        """True once h11 has accepted the whole response for this cycle."""
+        ours = self._proto.our_state
+        return ours is h11.DONE or ours is h11.MUST_CLOSE or ours is h11.ERROR
+
+    def _note_body_finished(self) -> None:
+        """Mark the body done when h11 has already framed the end of it.
+
+        The app can return in the yield between parsing EndOfMessage and
+        queueing it. Those events are not still in h11, so a later drain
+        would wait for bytes that will never arrive.
+        """
+        if self._body_done:
+            return
+        their = self._proto.their_state
+        if their is h11.DONE or their is h11.MUST_CLOSE:
+            self._body_done = True
+
+    def _must_not_reuse(self) -> bool:
+        their = self._proto.their_state
+        ours = self._proto.our_state
+        return (
+            their is h11.MUST_CLOSE
+            or ours is h11.MUST_CLOSE
+            or their is h11.ERROR
+            or ours is h11.ERROR
+        )
+
+    async def run(self) -> None:
+        """Serve keep-alive cycles until the connection should close."""
+        while True:
+            self._set_phase(_H1CyclePhase.REQUEST_HEAD)
+            pulled = await self._next_request()
+            if pulled is None:
+                break
+            request, body = pulled
+            self._request_count += 1
+            if _is_websocket_upgrade(request):
+                await self._handoff_websocket(request)
+                return
+            if await self._serve_request(request, body):
+                break
+            if self._worker._draining:
+                break
+            limit = self._worker._config.max_requests_per_connection
+            if limit > 0 and self._request_count >= limit:
+                break
+            try:
+                self._proto.start_new_cycle()
+            except (h11.LocalProtocolError, RuntimeError):  # fmt: skip
+                break
+            # Pull before any further socket read. The follow-up may already
+            # be sitting in h11 from the body read or a pipelined segment.
+            self._set_phase(_H1CyclePhase.CYCLE_END)
+
+    async def _next_request(
+        self,
+    ) -> tuple[RequestReceived, list[BodyReceived]] | None:
+        """Read until one request head (and any body already buffered) is parsed.
+
+        Idle time after a completed cycle uses ``keep_alive_timeout``. Once
+        the first byte of a head arrives, ``header_timeout`` bounds the rest
+        of that head from that byte so a client cannot reset it by trickling
+        (slowloris). A brand-new connection uses ``header_timeout`` immediately.
+        """
+        loop = asyncio.get_running_loop()
+        head_started: float | None = None
+        config = self._worker._config
+        while True:
+            try:
+                events, reason = self._proto.pull_events()
+            except ParseError as exc:
+                await self._reject_parse(exc)
+                return None
+            request, body, closed = _split_request(events)
+            if request is not None:
+                return request, body
+            if closed or reason == "must_close":
+                if closed and self._close_reason == "complete":
+                    self._close_reason = "client_disconnect"
+                return None
+            if reason == "paused":
+                return None
+            if head_started is not None:
+                timeout = max(0.0, head_started + config.header_timeout - loop.time())
+            elif self._request_count > 0:
+                timeout = config.keep_alive_timeout
+            else:
+                timeout = config.header_timeout
+            try:
+                data = await self._read_chunk(timeout)
+            except TimeoutError:
+                self._close_reason = "timeout"
+                return None
+            if data is None:
+                if self._close_reason == "complete":
+                    self._close_reason = "client_disconnect"
+                return None
+            if head_started is None:
+                head_started = loop.time()
+            self._proto.feed(data)
+
+    async def _read_chunk(self, timeout: float) -> bytes | None:
+        """Return the next socket chunk, or None on EOF or a read error."""
+        try:
+            data = await asyncio.wait_for(self._reader.read(_READ_SIZE), timeout)
+        except TimeoutError:
+            raise
+        except (ConnectionError, OSError):  # fmt: skip
+            self._mark_peer_gone()
+            return None
+        if not data:
+            self._mark_peer_gone()
+            return None
+        return data
+
+    async def _reject_parse(self, exc: ParseError) -> None:
+        self._close_reason = "error"
+        await self._worker._send_error(
+            self._writer,
+            self._proto,
+            400,
+            str(exc),
+            code=exc.code,
+            hint=exc.hint,
+        )
+
+    async def _handoff_websocket(self, request: RequestReceived) -> None:
+        """Give the socket to the WebSocket handler, including h11's trailer.
+
+        h11 already consumed the upgrade request. Bytes after it in the same
+        segment are not in the StreamReader anymore; put them back before
+        the handler awaits, or the first frame is lost.
+        """
+        trailing, closed = self._proto.buffered_trailer()
+        if trailing:
+            self._reader.feed_data(trailing)
+        if closed:
+            self._reader.feed_eof()
+        await handle_websocket(
+            cast("ASGIApp", self._worker._app),
+            self._worker._config,
+            self._worker._logger,
+            request,
+            self._reader,
+            self._writer,
+            self._client,
+            self._server,
+            self._client_str,
+            worker_id=self._worker._worker_id,
+            lifespan_state=self._worker._lifespan_state,
+        )
+
+    async def _serve_request(
+        self,
+        request: RequestReceived,
+        initial_body: list[BodyReceived],
+    ) -> bool:
+        """Run one cycle. Return True when the connection must close."""
+        self._begin_body(request, initial_body)
+        profile = None
+        if self._worker._profile.should_sample():
+            profile = RequestProfile(read_ms=0.0, parse_ms=0.0)
+        # A finished body has nothing to read concurrently, so the request
+        # runs inline. Wrapping every GET in its own task showed up in
+        # keep-alive throughput and is not needed for back-pressure.
+        invoke = partial(
+            self._worker._handle_request,
+            request,
+            self._proto,
+            self._reader,
+            self._writer,
+            self._client,
+            self._server,
+            self._client_str,
+            peer_disconnected=self._peer_disconnected,
+            initial_body=initial_body if self._body_done else None,
+            connection_id=self._conn_id,
+            profile_ctx=profile,
+            body_queue=None if self._body_done else self._queue,
+            disconnect=self._disconnect,
+            force_connection_close=self._response_should_close,
+        )
+        if self._body_done:
+            self._set_phase(_H1CyclePhase.BODY_DRAINED)
+            await invoke()
+            if profile is not None:
+                self._worker._profile.record(profile)
+        else:
+            app_task = asyncio.create_task(invoke())
+            self._set_phase(_H1CyclePhase.BODY_STREAMING)
+            await self._pump_body(app_task, initial_body)
+            if not self._timed_out:
+                # Awaiting a task we cancelled ourselves raises CancelledError
+                # on this task. That is the app stopping, not this connection
+                # being cancelled.
+                if not app_task.done():
+                    await app_task
+                elif not app_task.cancelled():
+                    app_task.result()
+            if profile is not None and app_task.done() and not app_task.cancelled():
+                self._worker._profile.record(profile)
+
+        self._set_phase(_H1CyclePhase.RESPONSE_DONE)
+        if self._timed_out or not self._reuse:
+            if not self._body_done:
+                self._set_phase(_H1CyclePhase.BODY_ABANDONED)
+            self._set_phase(_H1CyclePhase.CYCLE_END)
+            return True
+        if self._abandon or self._must_not_reuse():
+            if not self._body_done:
+                self._set_phase(_H1CyclePhase.BODY_ABANDONED)
+            self._set_phase(_H1CyclePhase.CYCLE_END)
+            return True
+        # The response is finished and the body is not. Drain or close.
+        # This await is the drain itself; nothing cancels it (#330).
+        if not self._body_done and not await self._drain_remaining():
+            self._set_phase(_H1CyclePhase.CYCLE_END)
+            return True
+        self._set_phase(_H1CyclePhase.CYCLE_END)
+        return False
+
+    def _begin_body(self, request: RequestReceived, initial_body: list[BodyReceived]) -> None:
+        self._content_length = _declared_content_length(request.headers)
+        self._chunked = _is_chunked(request.headers)
+        self._body_bytes = 0
+        self._body_done = not _request_body_expected(request.headers)
+        self._abandon = False
+        self._reuse = True
+        self._timed_out = False
+        self._disconnect = asyncio.Event()
+        self._queue = None
+        for event in initial_body:
+            if event.more:
+                self._body_bytes += len(event.data)
+            else:
+                self._body_done = True
+        if not self._body_done:
+            self._queue = asyncio.Queue(maxsize=_H1_BODY_QUEUE_MAXSIZE)
+
+    async def _pump_body(
+        self,
+        app_task: asyncio.Task[None],
+        pending: list[BodyReceived],
+    ) -> None:
+        """Push body events until the body ends, the app returns, or the peer dies.
+
+        ``await asyncio.sleep(0)`` before each read lets an early response
+        run before the owner pulls in the rest of a large buffered upload.
+        """
+        queued = list(pending)
+        # Events already parsed (the initial read, or a later pull) must be
+        # queued before the next socket read. paused/must_close means do not
+        # read again after the queue drains.
+        stop_reading = False
+        while not self._body_done and not app_task.done() and self._reuse:
+            await asyncio.sleep(0)
+            # The ASGI app can finish the response while _handle_request is
+            # still unwinding. Stop reading as soon as that response is done
+            # or has asked to close; the drain (or the close) happens after
+            # the request task returns. Otherwise an early response keeps
+            # pulling a large unread body into the queue.
+            if self._abandon or self._response_is_complete():
+                self._note_body_finished()
+                return
+            if self._peer_disconnected.is_set() and not queued:
+                await self._apply_pump_status("eof", app_task)
+                return
+            if app_task.done() or self._body_done:
+                self._note_body_finished()
+                return
+            if queued:
+                # Already counted: initial events in _begin_body, later events
+                # when they were parsed below.
+                status = await self._put_body(queued[0], app_task, count=False)
+                if status != "queued":
+                    await self._apply_pump_status(status, app_task)
+                    return
+                queued.pop(0)
+                if not queued and stop_reading:
+                    self._body_done = True
+                continue
+            if stop_reading:
+                self._body_done = True
+                return
+            try:
+                events, reason = self._proto.pull_events()
+            except ParseError as exc:
+                self._reuse = False
+                await self._reject_parse(exc)
+                return
+            if any(isinstance(event, ConnectionClosed) for event in events):
+                await self._apply_pump_status("eof", app_task)
+                return
+            fresh = [event for event in events if isinstance(event, BodyReceived)]
+            for event in fresh:
+                if event.more:
+                    self._body_bytes += len(event.data)
+            queued.extend(fresh)
+            if any(not event.more for event in fresh) or reason in {"paused", "must_close"}:
+                stop_reading = True
+                if not queued:
+                    self._body_done = True
+                continue
+            # Queue what we just parsed before the next socket read. Reading
+            # here would be a second chunk ahead of the body queue.
+            if fresh:
+                continue
+            outcome = await self._read_body_chunk(app_task)
+            if outcome == "fed":
+                continue
+            await self._apply_pump_status(outcome, app_task)
+            return
+        self._note_body_finished()
+
+    async def _put_body(
+        self,
+        event: BodyReceived,
+        app_task: asyncio.Task[None],
+        *,
+        count: bool = True,
+    ) -> str:
+        """Queue one body event. Block when the queue is full (back-pressure)."""
+        assert self._queue is not None
+        if app_task.done():
+            return "app_done"
+        put_task: asyncio.Task[None] = asyncio.create_task(self._queue.put(event))
+        disc_task: asyncio.Task[bool] = asyncio.create_task(self._peer_disconnected.wait())
+        try:
+            done, _pending = await asyncio.wait(
+                {put_task, disc_task, app_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        except asyncio.CancelledError:
+            await _cancel_task(put_task)
+            await _cancel_task(disc_task)
+            raise
+        if put_task in done and not put_task.cancelled() and put_task.exception() is None:
+            await _cancel_task(disc_task)
+            if event.more:
+                if count:
+                    self._body_bytes += len(event.data)
+                if self._body_bytes > self._worker._config.max_request_size:
+                    return "too_large"
+            else:
+                self._body_done = True
+            return "queued"
+        await _cancel_task(put_task)
+        await _cancel_task(disc_task)
+        if self._peer_disconnected.is_set() and not app_task.done():
+            return "eof"
+        return "app_done"
+
+    async def _apply_pump_status(self, status: str, app_task: asyncio.Task[None]) -> None:
+        if status == "app_done":
+            self._note_body_finished()
+            return
+        if status == "timeout":
+            self._timed_out = True
+            self._reuse = False
+            self._close_reason = "timeout"
+            await _cancel_task(app_task)
+            if self._proto.our_state is h11.SEND_RESPONSE:
+                await self._worker._send_error(
+                    self._writer,
+                    self._proto,
+                    408,
+                    "Request Timeout",
+                    code="POUNCE_TIMEOUT_REQUEST_BODY",
+                    hint=(
+                        "Increase request_timeout only for clients that legitimately upload slowly."
+                    ),
+                )
+            return
+        if status == "too_large":
+            self._reuse = False
+            self._close_reason = "error"
+            self._body_done = True
+            await self._put_terminal(app_task)
+            if self._disconnect is not None:
+                self._disconnect.set()
+            return
+        # eof, or a read error already recorded by _read_chunk
+        self._reuse = False
+        if self._close_reason == "complete":
+            self._close_reason = "client_disconnect"
+        self._mark_peer_gone()
+        await self._put_terminal(app_task)
+
+    async def _put_terminal(self, app_task: asyncio.Task[None]) -> None:
+        """Unblock an app waiting on the body without treating that as success."""
+        if self._queue is None or app_task.done():
+            self._body_done = True
+            return
+        put_task: asyncio.Task[None] = asyncio.create_task(
+            self._queue.put(BodyReceived(data=b"", more=False))
+        )
+        await asyncio.wait({put_task, app_task}, return_when=asyncio.FIRST_COMPLETED)
+        if not put_task.done():
+            await _cancel_task(put_task)
+        self._body_done = True
+
+    async def _read_body_chunk(self, app_task: asyncio.Task[None]) -> str:
+        """Read one body chunk, or report why the read stopped.
+
+        The per-read limit is ``request_timeout``, matching the previous
+        body reader: a client that keeps sending inside the window is not
+        cut off, and a client that stalls is.
+        """
+        read_task: asyncio.Task[bytes] = asyncio.create_task(self._reader.read(_READ_SIZE))
+        try:
+            done, _pending = await asyncio.wait(
+                {read_task, app_task},
+                timeout=self._worker._config.request_timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        except asyncio.CancelledError:
+            await _cancel_task(read_task)
+            raise
+        if read_task not in done:
+            await _cancel_task(read_task)
+            if not done:
+                return "timeout"
+            return "app_done"
+        try:
+            data = read_task.result()
+        except (ConnectionError, OSError):  # fmt: skip
+            self._mark_peer_gone()
+            return "eof"
+        if not data:
+            self._mark_peer_gone()
+            return "eof"
+        self._proto.feed(data)
+        return "fed"
+
+    async def _drain_remaining(self) -> bool:
+        """Read an unread body after the response, up to the drain limit.
+
+        Return True when the connection may serve another request. The
+        response head is already on the wire: if the drain exceeds the cap
+        or ``request_timeout``, the socket is closed afterwards because
+        ``Connection: close`` can no longer be added.
+        """
+        if self._content_length is not None:
+            remaining = self._content_length - self._body_bytes
+            if remaining > _EARLY_RESPONSE_DRAIN_LIMIT:
+                self._set_phase(_H1CyclePhase.BODY_ABANDONED)
+                return False
+        deadline = asyncio.get_running_loop().time() + self._worker._config.request_timeout
+        drained = 0
+        while not self._body_done:
+            try:
+                events, reason = self._proto.pull_events()
+            except ParseError as exc:
+                await self._reject_parse(exc)
+                self._set_phase(_H1CyclePhase.BODY_ABANDONED)
+                return False
+            for event in events:
+                if isinstance(event, BodyReceived):
+                    drained += len(event.data)
+                    if event.more:
+                        self._body_bytes += len(event.data)
+                    else:
+                        self._body_done = True
+                elif isinstance(event, ConnectionClosed):
+                    self._mark_peer_gone()
+                    self._close_reason = "client_disconnect"
+                    self._set_phase(_H1CyclePhase.BODY_ABANDONED)
+                    return False
+            if self._body_done:
+                break
+            if drained > _EARLY_RESPONSE_DRAIN_LIMIT:
+                self._set_phase(_H1CyclePhase.BODY_ABANDONED)
+                return False
+            if reason == "paused":
+                self._body_done = True
+                break
+            if reason == "must_close":
+                self._body_done = True
+                self._set_phase(_H1CyclePhase.BODY_DRAINED)
+                return False
+            timeout = deadline - asyncio.get_running_loop().time()
+            if timeout <= 0:
+                self._close_reason = "timeout"
+                self._set_phase(_H1CyclePhase.BODY_ABANDONED)
+                return False
+            try:
+                data = await self._read_chunk(timeout)
+            except TimeoutError:
+                self._close_reason = "timeout"
+                self._set_phase(_H1CyclePhase.BODY_ABANDONED)
+                return False
+            if data is None:
+                if self._close_reason == "complete":
+                    self._close_reason = "client_disconnect"
+                self._set_phase(_H1CyclePhase.BODY_ABANDONED)
+                return False
+            self._proto.feed(data)
+        self._set_phase(_H1CyclePhase.BODY_DRAINED)
+        return not self._must_not_reuse()
+
+
+def _split_request(
+    events: Sequence[object],
+) -> tuple[RequestReceived | None, list[BodyReceived], bool]:
+    """Split a pull into the first request, its body events, and a close flag."""
+    request: RequestReceived | None = None
+    body: list[BodyReceived] = []
+    closed = False
+    for event in events:
+        if isinstance(event, RequestReceived) and request is None:
+            request = event
+        elif isinstance(event, BodyReceived) and request is not None:
+            body.append(event)
+        elif isinstance(event, ConnectionClosed):
+            closed = True
+    return request, body, closed
 
 
 class Worker:
@@ -852,203 +1561,25 @@ class Worker:
             max_incomplete_event_size=self._config.h11_max_incomplete_event_size,
         )
 
-        max_requests = self._config.max_requests_per_connection
         request_count = 0
         total_bytes = 0
         close_reason = "complete"
+        owner = _H1ReadOwner(
+            self,
+            reader,
+            writer,
+            proto,
+            peer_disconnected,
+            connection_id=conn_id,
+            client=client,
+            server=server,
+            client_str=client_str,
+        )
 
         try:
-            # Reusable helper: process a batch of events from the protocol
-            # layer. Returns True if the connection should close.
-            async def _process_events(
-                events: list,
-                profile_ctx: RequestProfile | None = None,
-            ) -> bool:
-                nonlocal request_count
-                idx = 0
-                while idx < len(events):
-                    event = events[idx]
-                    idx += 1
-
-                    if isinstance(event, RequestReceived):
-                        request_count += 1
-
-                        # Collect body events from the same parse batch
-                        initial_body: list[BodyReceived] = []
-                        while idx < len(events):
-                            next_evt = events[idx]
-                            if isinstance(next_evt, BodyReceived):
-                                initial_body.append(next_evt)
-                                idx += 1
-                            else:
-                                break
-
-                        # Check for WebSocket upgrade
-                        if _is_websocket_upgrade(event):
-                            await handle_websocket(
-                                cast("ASGIApp", self._app),
-                                self._config,
-                                self._logger,
-                                event,
-                                reader,
-                                writer,
-                                client,
-                                server,
-                                client_str,
-                                worker_id=self._worker_id,
-                                lifespan_state=self._lifespan_state,
-                            )
-                            return True  # WS takes over
-                        await self._handle_request(
-                            event,
-                            proto,
-                            reader,
-                            writer,
-                            client,
-                            server,
-                            client_str,
-                            peer_disconnected=peer_disconnected,
-                            initial_body=initial_body,
-                            connection_id=conn_id,
-                            profile_ctx=profile_ctx,
-                        )
-                        if profile_ctx is not None:
-                            self._profile.record(profile_ctx)
-                    elif isinstance(event, ConnectionClosed):
-                        return True  # Clean close
-                return False
-
-            # Use header_timeout for the initial header read of each request,
-            # and keep_alive_timeout when waiting between keep-alive cycles.
-            # header_timeout protects against slowloris (slow-header DoS) attacks.
-            header_timeout = self._config.header_timeout
-            ka_timeout = self._config.keep_alive_timeout
-            awaiting_headers = True  # True until we receive the first request headers
-            # Events h11 parsed from bytes it already holds after a cycle
-            # reset. While this is non-empty the loop must not read the socket.
-            buffered: list = []
-            # Loop time when the first bytes of a still-incomplete request
-            # head arrived. header_timeout bounds the whole head from there,
-            # so a client cannot reset it by trickling bytes (slowloris).
-            head_started: float | None = None
-            loop = asyncio.get_running_loop()
-
-            while True:
-                should_sample = self._profile.should_sample()
-                served_before = request_count
-                if buffered:
-                    events, buffered = buffered, []
-                    profile_ctx = (
-                        RequestProfile(read_ms=0.0, parse_ms=0.0) if should_sample else None
-                    )
-                    if await _process_events(events, profile_ctx=profile_ctx):
-                        return
-                else:
-                    # Read data from the client
-                    read_timeout = header_timeout if awaiting_headers else ka_timeout
-                    if head_started is not None:
-                        read_timeout = max(0.0, head_started + header_timeout - loop.time())
-                    read_start = monotonic_ns() if should_sample else 0
-                    try:
-                        data = await asyncio.wait_for(
-                            reader.read(65536),
-                            timeout=read_timeout,
-                        )
-                    except TimeoutError:
-                        close_reason = "timeout"
-                        break  # Timeout — close connection
-                    except (ConnectionError, OSError):  # fmt: skip
-                        close_reason = "client_disconnect"
-                        break
-
-                    if not data:
-                        close_reason = "client_disconnect"
-                        break  # Client disconnected
-
-                    read_ms = elapsed_ms(read_start) if should_sample else 0.0
-                    parse_start = monotonic_ns() if should_sample else 0
-                    # Parse through the protocol layer
-                    try:
-                        events = proto.receive_data(data)
-                    except ParseError as exc:
-                        close_reason = "error"
-                        await self._send_error(
-                            writer,
-                            proto,
-                            400,
-                            str(exc),
-                            code=exc.code,
-                            hint=exc.hint,
-                        )
-                        break
-
-                    parse_ms = elapsed_ms(parse_start) if should_sample else 0.0
-                    profile_ctx = (
-                        RequestProfile(read_ms=read_ms, parse_ms=parse_ms)
-                        if should_sample
-                        else None
-                    )
-
-                    if await _process_events(events, profile_ctx=profile_ctx):
-                        return
-
-                if request_count == served_before:
-                    # Only part of a request head has arrived (h11 returned
-                    # NEED_DATA). Keep reading under the same timeout; the
-                    # cycle cannot be reset until a request was served.
-                    if head_started is None:
-                        head_started = loop.time()
-                    continue
-                head_started = None
-
-                # After processing events, we've handled a request — switch
-                # to keep-alive timeout for the inter-request idle period.
-                awaiting_headers = False
-
-                # Draining (#104): once the worker is draining, do not start a
-                # new keep-alive cycle on this connection. The request we just
-                # served completed normally; closing now lets the worker reach
-                # idle promptly so the bounded drain window can end instead of
-                # being pinned by a client that keeps looping requests.
-                if self._draining:
-                    break
-
-                # Enforce max requests per connection
-                if max_requests > 0 and request_count >= max_requests:
-                    break  # Limit reached — close connection
-
-                # Check if we can do another cycle (keep-alive)
-                try:
-                    proto.start_new_cycle()
-                except h11.LocalProtocolError:
-                    break  # Connection can't be reused
-                except RuntimeError:
-                    break  # Connection can't be reused
-
-                # Next read is the start of a new request — use header_timeout
-                awaiting_headers = True
-
-                # A pipelined or coalesced follow-up may already be buffered
-                # in h11: the client sent it in the same segment as the end of
-                # the previous request, or the body reader pulled it in while
-                # finishing an early-response body (#330, #335). The client is
-                # waiting for its reply and sends nothing more, so reading the
-                # socket here would stall until header_timeout and drop the
-                # request. Ask h11 for buffered events before any read.
-                try:
-                    buffered = proto.next_events()
-                except ParseError as exc:
-                    close_reason = "error"
-                    await self._send_error(
-                        writer,
-                        proto,
-                        400,
-                        str(exc),
-                        code=exc.code,
-                        hint=exc.hint,
-                    )
-                    break
-
+            await owner.run()
+            close_reason = owner.close_reason
+            request_count = owner.request_count
         except Exception as _conn_exc:
             close_reason = "error"
             self._logger.exception("Unhandled error on connection from %s", client_str)
@@ -1056,6 +1587,7 @@ class Worker:
 
             _output.branded_traceback(_conn_exc, worker_id=self._worker_id)
         finally:
+            request_count = owner.request_count
             self._lifecycle.record(
                 ConnectionCompleted(
                     connection_id=conn_id,
@@ -1099,6 +1631,9 @@ class Worker:
         initial_body: list[BodyReceived] | None = None,
         connection_id: int = 0,
         profile_ctx: RequestProfile | None = None,
+        body_queue: asyncio.Queue[BodyReceived] | None = None,
+        disconnect: asyncio.Event | None = None,
+        force_connection_close: Callable[[], bool] | None = None,
     ) -> None:
         """Process a single HTTP request through the ASGI pipeline."""
         request_start = monotonic_ns()
@@ -1168,6 +1703,8 @@ class Worker:
         if builtin is not None:
             send_state = SendState()
             send_state.status = builtin.status
+            if force_connection_close is not None and force_connection_close():
+                send_state.close_connection = True
             send_fn = create_send(
                 proto,
                 writer,
@@ -1203,30 +1740,29 @@ class Worker:
             writer.write(proto.send_100_continue())
             await drain_with_timeout(writer, self._config.write_timeout)
 
-        # Determine body status and create a receive callable for this request.
-        body_complete = False
-        body_queue: asyncio.Queue[BodyReceived] | None = None
-
-        if initial_body:
-            # Body events arrived with the request head.
+        # The read owner fills an external queue when the body is still
+        # arriving. This method does not read the socket. A body that
+        # already ended is queued here so the first receive() returns it.
+        if body_queue is None and initial_body:
             body_queue = asyncio.Queue()
             for body_event in initial_body:
                 await body_queue.put(body_event)
-                if not body_event.more:
-                    body_complete = True
-        elif _request_body_expected(request.headers):
-            # Headers can arrive before body bytes. Keep reading from the
-            # connection instead of presenting a bodyless request to ASGI.
+        elif body_queue is None and _request_body_expected(request.headers):
             body_queue = asyncio.Queue()
-        else:
-            # No body events — bodyless request (GET/HEAD).
-            body_complete = True
 
-        disconnect = asyncio.Event()
+        if disconnect is None:
+            disconnect = asyncio.Event()
         if body_queue is None:
             receive = create_disconnect_receive(disconnect)
         else:
             receive = create_receive_with_disconnect(body_queue, disconnect)
+
+        def _prepare_headers(
+            headers: list[tuple[bytes, bytes]],
+        ) -> list[tuple[bytes, bytes]]:
+            if force_connection_close is not None and force_connection_close():
+                send_state.close_connection = True
+            return headers
 
         app_start = monotonic_ns()
         profile_app_start = app_start if profile_ctx is not None else 0
@@ -1276,6 +1812,7 @@ class Worker:
             sendfile_fn=sendfile_fn,
             compression_min_size=self._config.compression_min_size,
             on_stream_start=record_stream_started,
+            prepare_headers=_prepare_headers,
         )
 
         # Create OpenTelemetry span for this request
@@ -1292,38 +1829,19 @@ class Worker:
             otel_span.__enter__()
 
         try:
-            # Call the ASGI app with concurrent disconnect monitoring.
-            # Mirrors the WebSocket handler pattern: two tasks, wait for
-            # first to complete, cancel the other.
-            if body_complete:
-                await self._run_with_disconnect_monitor(
-                    scope,
-                    receive,
-                    send,
-                    send_state,
-                    writer,
-                    proto,
-                    disconnect,
-                    peer_disconnected=peer_disconnected,
-                    connection_id=connection_id,
-                )
-            else:
-                # Body still arriving — read concurrently with the app.
-                # body_queue is guaranteed non-None here because initial_body
-                # was truthy but body_complete stayed False.
-                assert body_queue is not None
-                await self._run_with_body_reader(
-                    scope,
-                    receive,
-                    send,
-                    send_state,
-                    body_queue,
-                    proto,
-                    reader,
-                    writer,
-                    disconnect=disconnect,
-                    peer_disconnected=peer_disconnected,
-                )
+            # The read owner is the only socket reader. This task runs the
+            # app and watches peer_disconnected; it does not read the body.
+            await self._run_with_disconnect_monitor(
+                scope,
+                receive,
+                send,
+                send_state,
+                writer,
+                proto,
+                disconnect,
+                peer_disconnected=peer_disconnected,
+                connection_id=connection_id,
+            )
         except Exception as e:
             # Record exception in span
             if self._otel_span_manager and otel_span:
@@ -1554,224 +2072,6 @@ class Worker:
                     )
                     if send_state.status == 0:
                         send_state.status = 500
-
-    async def _run_with_body_reader(
-        self,
-        scope: dict,
-        receive: Receive,
-        send: Send,
-        send_state: SendState,
-        body_queue: asyncio.Queue[BodyReceived],
-        proto: H1Protocol,
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-        *,
-        disconnect: asyncio.Event | None = None,
-        peer_disconnected: asyncio.Event,
-    ) -> None:
-        """Run the ASGI app while concurrently reading request body.
-
-        Used when the request body spans multiple socket reads (large POSTs,
-        chunked uploads). Follows the same concurrent-task pattern as the
-        WebSocket handler.
-
-        The actual HTTP status is captured in *send_state* by the send
-        callable; this method only sets 500 as a fallback when the app
-        raises without having started a response.
-
-        ``http.disconnect`` means the peer closed the connection. Finishing
-        the request body must not set it (#331). An early response must still
-        let this reader reach ``EndOfMessage`` before the keep-alive cycle
-        starts (#330); cancelling it leaves h11 with a complete response and
-        an incomplete request, and ``start_next_cycle`` then drops the socket.
-
-        Args:
-            disconnect: Optional event set only when the peer closes or the
-                reader is cancelled. The disconnect-aware receive callable
-                turns that into ``http.disconnect`` after the body is done.
-            peer_disconnected: Set by the connection protocol on EOF or loss.
-                Watched after a normal body completion so a later close still
-                reaches the app while it is streaming the response.
-
-        """
-
-        async def _read_body() -> str:
-            """Read the rest of the request body.
-
-            Returns ``complete`` when h11 has seen ``EndOfMessage`` and the
-            client is still connected, ``disconnected`` when the peer or the
-            parser failed, and ``timeout`` when ``request_timeout`` elapsed.
-            """
-            max_body = self._config.max_request_size
-            total_bytes_read = 0
-            client_gone = False
-
-            try:
-                while True:
-                    try:
-                        data = await asyncio.wait_for(
-                            reader.read(65536),
-                            timeout=self._config.request_timeout,
-                        )
-                    except TimeoutError:
-                        return "timeout"
-                    except (ConnectionError, OSError):  # fmt: skip
-                        await body_queue.put(BodyReceived(data=b"", more=False))
-                        client_gone = True
-                        return "disconnected"
-
-                    if not data:
-                        await body_queue.put(BodyReceived(data=b"", more=False))
-                        client_gone = True
-                        return "disconnected"
-
-                    try:
-                        events = proto.receive_data(data)
-                    except ParseError:
-                        await body_queue.put(BodyReceived(data=b"", more=False))
-                        client_gone = True
-                        return "disconnected"
-
-                    for evt in events:
-                        if isinstance(evt, BodyReceived):
-                            total_bytes_read += len(evt.data)
-                            if total_bytes_read > max_body:
-                                self._logger.warning(
-                                    "Request body exceeds max_request_size (%d bytes)",
-                                    max_body,
-                                )
-                                await body_queue.put(BodyReceived(data=b"", more=False))
-                                client_gone = True
-                                return "disconnected"
-                            await body_queue.put(evt)
-                            if not evt.more:
-                                return "complete"
-                        elif isinstance(evt, ConnectionClosed):
-                            await body_queue.put(BodyReceived(data=b"", more=False))
-                            client_gone = True
-                            return "disconnected"
-            except asyncio.CancelledError:
-                # Ensure the app unblocks if cancelled
-                await body_queue.put(BodyReceived(data=b"", more=False))
-                client_gone = True
-                raise
-            finally:
-                if disconnect is not None and client_gone:
-                    disconnect.set()
-            return "disconnected"
-
-        async def _await_app_after_body() -> None:
-            """Let the app finish, and report a later peer close."""
-
-            async def watch_peer() -> None:
-                await peer_disconnected.wait()
-                if disconnect is not None:
-                    disconnect.set()
-
-            watcher = asyncio.create_task(watch_peer())
-            try:
-                await app_task
-            except Exception:
-                if send_state.status == 0:
-                    send_state.status = 500
-            finally:
-                watcher.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await watcher
-
-        def _outcome(task: asyncio.Task[str]) -> str:
-            try:
-                return task.result()
-            except asyncio.CancelledError:
-                return "disconnected"
-
-        app_task = asyncio.create_task(
-            self._run_app_with_error_handling(
-                scope,
-                receive,
-                send,
-                send_state,
-                writer,
-                proto,
-            )
-        )
-        reader_task = asyncio.create_task(_read_body())
-
-        async def _reject_slow_body() -> None:
-            if send_state.status == 0:
-                await self._send_error(
-                    writer,
-                    proto,
-                    408,
-                    "Request Timeout",
-                    code="POUNCE_TIMEOUT_REQUEST_BODY",
-                    hint=(
-                        "Increase request_timeout only for clients that legitimately upload slowly."
-                    ),
-                )
-                send_state.status = 408
-
-        try:
-            # Race the app against the body reader. The loser is *not*
-            # auto-cancelled here: when the reader wins, the ASGI app must be
-            # allowed to finish generating its response, so the caller owns
-            # which task gets drained.
-            done, pending = await wait_first_completed(app_task, reader_task)
-            outcome = _outcome(reader_task) if reader_task in done else None
-
-            if outcome == "timeout":
-                await cancel_and_drain(pending)
-                await _reject_slow_body()
-                return
-
-            if app_task not in done:
-                # Body reader finished first. A normal completion is not a
-                # disconnect; keep watching the peer while the app responds.
-                if outcome == "complete":
-                    await _await_app_after_body()
-                else:
-                    try:
-                        await app_task
-                    except Exception:
-                        if send_state.status == 0:
-                            send_state.status = 500
-                return
-
-            if reader_task not in done:
-                # The response went out before EndOfMessage. Finish the body
-                # so the keep-alive cycle can accept the follow-up (#330).
-                try:
-                    outcome = await reader_task
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    self._logger.exception(
-                        "Request body drain failed for %s",
-                        scope.get("path", "?"),
-                    )
-                    outcome = "disconnected"
-                if outcome == "timeout":
-                    await _reject_slow_body()
-                try:
-                    app_task.result()
-                except Exception:
-                    if send_state.status == 0:
-                        send_state.status = 500
-                return
-
-            await cancel_and_drain(pending)
-            try:
-                app_task.result()
-            except Exception:
-                if send_state.status == 0:
-                    send_state.status = 500
-        except Exception:
-            self._logger.exception(
-                "Unhandled error during body reading for %s",
-                scope.get("path", "?"),
-            )
-            if send_state.status == 0:
-                send_state.status = 500
 
     def _body_exceeds_limit(
         self,

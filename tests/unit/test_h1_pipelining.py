@@ -16,6 +16,7 @@ up as a bounded wait for responses that never arrive.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from unittest.mock import Mock
@@ -26,7 +27,12 @@ from hypothesis import strategies as st
 
 from pounce._types import Receive, Scope, Send
 from pounce.config import ServerConfig
-from pounce.worker import Worker
+from pounce.worker import (
+    _EARLY_RESPONSE_DRAIN_LIMIT,
+    _H1_BODY_QUEUE_MAXSIZE,
+    _READ_SIZE,
+    Worker,
+)
 
 # Bound for "every response arrived". Far below header_timeout, so a stalled
 # connection fails here instead of being closed by the server.
@@ -45,12 +51,23 @@ class ScriptedReader(asyncio.StreamReader):
         super().__init__()
         self.per_read: list[bytes] = list(chunks or [])
         self.reads = 0
+        self.bytes_delivered = 0
+        self.max_concurrent_reads = 0
+        self._active_reads = 0
 
     async def read(self, n: int = -1) -> bytes:
+        self._active_reads += 1
+        if self._active_reads > self.max_concurrent_reads:
+            self.max_concurrent_reads = self._active_reads
         self.reads += 1
-        if not self._buffer and self.per_read and not self.at_eof():
-            self.feed_data(self.per_read.pop(0))
-        return await super().read(n)
+        try:
+            if not self._buffer and self.per_read and not self.at_eof():
+                self.feed_data(self.per_read.pop(0))
+            data = await super().read(n)
+            self.bytes_delivered += len(data)
+            return data
+        finally:
+            self._active_reads -= 1
 
 
 @dataclass
@@ -359,3 +376,290 @@ def test_any_split_of_a_request_stream_answers_every_request_in_order(
         assert response.status == status
         if body is not None:
             assert response.body == body
+
+
+def _config() -> ServerConfig:
+    return ServerConfig(
+        compression=False,
+        header_timeout=_HEADER_TIMEOUT,
+        keep_alive_timeout=_HEADER_TIMEOUT,
+        request_timeout=_HEADER_TIMEOUT,
+        access_log=False,
+    )
+
+
+async def _until_stable_reads(reader: ScriptedReader) -> int:
+    """Yield until the owner stops issuing reads.
+
+    A full body queue blocks the owner inside Queue.put. Further sleep(0)
+    turns do not increase ``reads``.
+    """
+    last = -1
+    stable = 0
+    for _ in range(500):
+        await asyncio.sleep(0)
+        if reader.reads == last and reader.reads > 1:
+            stable += 1
+            if stable >= 30:
+                return reader.reads
+        else:
+            last = reader.reads
+            stable = 0
+    raise AssertionError(f"owner kept reading or never filled the queue (reads={reader.reads})")
+
+
+@pytest.mark.asyncio
+async def test_early_response_above_drain_limit_closes_without_the_follow_up() -> None:
+    """An unread body larger than the drain cap closes before the next request.
+
+    The app answers /early without reading. The body is delivered in chunks
+    after the head, so EndOfMessage has not arrived when the response starts.
+    The response carries Connection: close and the pipelined GET is not served.
+    """
+    size = 1024 * 1024
+    chunk = b"B" * 16384
+    head = _request("POST", "/early", b"B" * size)[:-size]
+    reader = ScriptedReader([head, *([chunk] * (size // len(chunk))), _request("GET", "/after")])
+    writer = RecordingWriter()
+    worker = Worker(_config(), _app, Mock())
+    task = asyncio.create_task(
+        worker._handle_connection(reader, writer, peer_disconnected=asyncio.Event())  # type: ignore[arg-type]
+    )
+    try:
+        await writer.wait_for(1)
+        await asyncio.wait_for(task, _RESPONSE_WAIT)
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    assert task.done()
+    assert task.exception() is None
+    assert writer.closed
+    assert len(writer.responses) == 1
+    assert writer.responses[0].status == 303
+    assert b"close" in writer.responses[0].headers[b"connection"]
+    # The response is decided on the first yield. At most one body read can
+    # already be in flight; the rest of the upload must not be pulled in.
+    assert reader.bytes_delivered <= len(head) + _READ_SIZE
+    assert reader.reads <= 1 + _H1_BODY_QUEUE_MAXSIZE + 1
+    assert reader.max_concurrent_reads == 1
+
+
+@pytest.mark.asyncio
+async def test_slow_app_stops_the_owner_at_the_body_queue_bound() -> None:
+    """The owner reads at most the queue depth plus one chunk ahead of the app."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    chunk = b"C" * 1024
+    count = 20
+    head = _request("POST", "/upload", chunk * count)[: -len(chunk) * count]
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        started.set()
+        await release.wait()
+        size = 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            size += len(message.get("body", b""))
+            if not message.get("more_body", False):
+                break
+        payload = str(size).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-length", str(len(payload)).encode())],
+            }
+        )
+        await send({"type": "http.response.body", "body": payload})
+
+    reader = ScriptedReader([head, *([chunk] * count)])
+    writer = RecordingWriter()
+    worker = Worker(_config(), app, Mock())
+    task = asyncio.create_task(
+        worker._handle_connection(reader, writer, peer_disconnected=asyncio.Event())  # type: ignore[arg-type]
+    )
+    try:
+        await asyncio.wait_for(started.wait(), _RESPONSE_WAIT)
+        reads = await _until_stable_reads(reader)
+        assert reads - 1 == _H1_BODY_QUEUE_MAXSIZE + 1
+        assert reader.max_concurrent_reads == 1
+        assert reader.bytes_delivered <= len(head) + (_H1_BODY_QUEUE_MAXSIZE + 1) * len(chunk)
+        release.set()
+        await writer.wait_for(1)
+        assert writer.responses[0].body == str(count * len(chunk)).encode()
+    finally:
+        release.set()
+        reader.feed_eof()
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_split_body_has_a_single_reader() -> None:
+    """The app consumes body events; only the owner awaits reader.read."""
+    body = b"split-body"
+    head = _request("POST", "/p", body)[: -len(body)]
+    reader = ScriptedReader([head, body])
+    writer = RecordingWriter()
+    responses = await _serve(reader, writer, 1)
+    assert responses[0].body == b"POST /p 10"
+    assert reader.max_concurrent_reads == 1
+
+
+@pytest.mark.asyncio
+async def test_eof_while_streaming_after_the_body_is_disconnect() -> None:
+    """A real EOF after a finished body is http.disconnect, including mid-response."""
+    seen: list[str] = []
+    streaming = asyncio.Event()
+    body = b"done"
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        while True:
+            message = await receive()
+            if not message.get("more_body", False):
+                break
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-type", b"text/event-stream")],
+            }
+        )
+        await send({"type": "http.response.body", "body": b"data: hi\n\n", "more_body": True})
+        streaming.set()
+        message = await receive()
+        seen.append(message["type"])
+
+    reader = ScriptedReader([_request("POST", "/events", body)])
+    writer = RecordingWriter()
+    peer = asyncio.Event()
+    worker = Worker(_config(), app, Mock())
+    task = asyncio.create_task(
+        worker._handle_connection(reader, writer, peer_disconnected=peer)  # type: ignore[arg-type]
+    )
+    try:
+        await asyncio.wait_for(streaming.wait(), _RESPONSE_WAIT)
+        await asyncio.sleep(0)
+        reader.feed_eof()
+        peer.set()
+        for _ in range(50):
+            if seen:
+                break
+            await asyncio.sleep(0)
+        assert seen == ["http.disconnect"]
+    finally:
+        if not task.done():
+            await asyncio.wait_for(task, _RESPONSE_WAIT)
+
+
+@pytest.mark.asyncio
+async def test_finished_body_without_eof_is_not_disconnect() -> None:
+    """Completing the request body must not deliver http.disconnect (#331)."""
+    body = b"quiet"
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                raise AssertionError("disconnect before the response")
+            if not message.get("more_body", False):
+                break
+        pending = asyncio.create_task(receive())
+        for _ in range(30):
+            await asyncio.sleep(0)
+            if pending.done():
+                break
+        assert not pending.done()
+        pending.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await pending
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-length", b"2")],
+            }
+        )
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    reader = ScriptedReader([_request("POST", "/quiet", body)])
+    writer = RecordingWriter()
+    responses = await _serve(reader, writer, 1, app=app)
+    assert responses[0].body == b"ok"
+
+
+_oversized_prelude = st.lists(
+    st.tuples(st.sampled_from(["GET", "POST", "EARLY"]), st.integers(0, 200)),
+    max_size=4,
+)
+
+
+@settings(
+    max_examples=20,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+@given(
+    prelude=_oversized_prelude,
+    cuts=st.lists(st.integers(1, 8000), max_size=6),
+    followups=st.integers(1, 3),
+)
+def test_oversized_early_response_stops_later_pipelined_requests(
+    prelude: list[tuple[str, int]], cuts: list[int], followups: int
+) -> None:
+    """A random stream that ends with an oversized unread body is not keep-alive.
+
+    Requests before that body are answered. Requests scripted after it are on
+    the wire and must not be served. The oversized body is its own head chunk
+    so the response starts before EndOfMessage.
+    """
+    parts: list[bytes] = []
+    expected: list[tuple[int, bytes | None]] = []
+    for i, (kind, size) in enumerate(prelude):
+        chunk_body = b"p" * size
+        if kind == "GET":
+            parts.append(_request("GET", f"/g{i}"))
+            expected.append((200, f"GET /g{i} 0".encode()))
+        elif kind == "POST":
+            parts.append(_request("POST", f"/p{i}", chunk_body))
+            expected.append((200, f"POST /p{i} {size}".encode()))
+        else:
+            parts.append(_request("POST", f"/early{i}", chunk_body))
+            expected.append((303, None))
+    prelude_bytes = b"".join(parts)
+    big = b"Q" * (_EARLY_RESPONSE_DRAIN_LIMIT + 1)
+    head = _request("POST", "/early-big", big)[: -len(big)]
+    expected.append((303, None))
+    follow = b"".join(_request("GET", f"/later{i}") for i in range(followups))
+    body_chunks = [big[i : i + 4096] for i in range(0, len(big), 4096)]
+    stream_parts = [part for part in (prelude_bytes, head, *body_chunks, follow) if part]
+    # Split only the prelude. The oversized head stays a chunk of its own so
+    # the body cannot be parsed before the early response.
+    if prelude_bytes:
+        offsets = sorted({c % len(prelude_bytes) for c in cuts} - {0})
+        prelude_chunks = [
+            prelude_bytes[a:b]
+            for a, b in zip([0, *offsets], [*offsets, len(prelude_bytes)], strict=True)
+        ]
+        chunks = [*prelude_chunks, head, *body_chunks, follow]
+    else:
+        chunks = stream_parts
+
+    async def run() -> tuple[list[Response], RecordingWriter]:
+        writer = RecordingWriter()
+        responses = await _serve(ScriptedReader(chunks), writer, len(expected))
+        return responses, writer
+
+    responses, writer = asyncio.run(run())
+    assert len(responses) == len(expected)
+    for response, (status, resp_body) in zip(responses, expected, strict=True):
+        assert response.status == status
+        if resp_body is not None:
+            assert response.body == resp_body
+    assert b"close" in responses[-1].headers[b"connection"]
+    assert writer.closed
+    assert all(b"GET /later" not in response.body for response in responses)
