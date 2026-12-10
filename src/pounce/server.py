@@ -303,8 +303,9 @@ class Server:
                 actual_addr = sock.getsockname()
                 udp_sock = self._create_udp_listener_if_h3(actual_addr)
 
-                dispatch(READY, host=actual_addr[0], port=actual_addr[1], uds=self._config.uds)
-
+                # READY comes from _run_single_async after lifespan and worker
+                # startup. Emitting it here showed Ready at bind and again
+                # after startup (issue #338).
                 try:
                     asyncio.run(self._run_single_async(sock, udp_sock))
                 except KeyboardInterrupt:
