@@ -219,6 +219,21 @@ with apps that reject unknown scopes. With `"shutdown"`, a hook failure aborts
 boot before readiness, exits non-zero, and reports
 `POUNCE_WORKER_STARTUP_FAILED`.
 
+## In-Process GUI Host
+
+The supported desktop shape is one async worker (`workers=1`,
+`worker_mode="async"`) on a background thread, with the GUI event loop on
+the process main thread. Multi-worker threads, process workers, and
+subinterpreter workers are outside that claim. `Server.run()` installs
+SIGINT and SIGTERM handlers only on the main thread, so a GUI host keeps
+process signals.
+
+On a free-threaded build the proof asserts `sys._is_gil_enabled() is False`
+for the run. Other builds skip that assertion. Resource ceilings, the
+`POUNCE_GUI_SOAK_SECONDS` soak, and the known HTTP/1.1 gaps tracked by open
+PR #335 are recorded in `docs/design/free-threaded-gui.md`. The public
+summary is `site/content/docs/deployment/embedding.md`.
+
 ## Observability Name Contract
 
 The following identifier names are stable operator contracts: renaming or

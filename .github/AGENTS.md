@@ -36,12 +36,14 @@ surprising release paths.
   `pypi-publish`).
 - **Dependency automation.** `dependabot.yml` updates GitHub Actions weekly.
 - **Local parity.** `Makefile` and `pyproject.toml` poe tasks should stay aligned with CI feedback loops.
+- **GUI soak.** `free-threaded-gui-soak.yml` runs the 600-second free-threaded GUI soak nightly on Linux and macOS arm64. The 2-second soak stays in the `ci.yml` test job.
 
 ## Contract Checklist
 
 When this domain changes, check:
 
 - `.github/workflows/ci.yml` - lint, format, diagnostic/architecture gates, typecheck, test matrix, extras, GIL proof, framework job.
+- `.github/workflows/free-threaded-gui-soak.yml` - nightly 600-second GUI soak on Linux and macOS arm64; the short soak remains in `ci.yml`.
 - `.github/workflows/changelog.yml` - fragment policy, changed-file detection, labels, fetch depth, Towncrier command.
 - `.github/workflows/issue-closure-gate.yml` - closing-keyword parsing, acceptance marker coverage, and exemption policy.
 - `.github/workflows/python-publish.yml` - release trigger, build backend, artifact upload/download, OIDC permissions, PyPI environment.
