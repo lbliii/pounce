@@ -1661,8 +1661,7 @@ class Worker:
                     "Request Timeout",
                     code="POUNCE_TIMEOUT_REQUEST_BODY",
                     hint=(
-                        "Increase request_timeout only for clients that "
-                        "legitimately upload slowly."
+                        "Increase request_timeout only for clients that legitimately upload slowly."
                     ),
                 )
                 send_state.status = 408
