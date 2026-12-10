@@ -11,6 +11,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.14t"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --group dev
+
+      - name: Ruff check
+        run: uv run ruff check .
+
+      - name: Ruff format check
+        run: uv run ruff format . --check
+
+      - name: Import boundaries
+        run: uv run python scripts/check_dependency_imports.py
+
+      - name: Internal-import ratchet
+        run: uv run python scripts/check_internal_imports.py
+
+      - name: ty check
+        run: uv run ty check src/pounce
+
+      - name: Check silent exceptions
+        run: bash scripts/check_silent_exceptions.sh src/pounce
+
+      - name: Check raise-message ratchet
+        run: uv run python scripts/lint_raise_messages.py
+
   lint:
     name: Lint & Format
     runs-on: ubuntu-latest
@@ -61,6 +97,7 @@ jobs:
 
   test:
     name: Test (Python ${{ matrix.python-version }}, ${{ matrix.os }})
+    needs: preflight
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -92,6 +129,7 @@ jobs:
 
   process-workers:
     name: Process Workers (Python 3.14 GIL build)
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -126,6 +164,7 @@ jobs:
 
   railway-recipe:
     name: Railway Recipe (3.14t container)
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -207,6 +246,7 @@ jobs:
 
   framework-compat:
     name: Framework Compatibility
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -225,6 +265,7 @@ jobs:
 
   coverage:
     name: Coverage
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
