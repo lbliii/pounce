@@ -213,12 +213,16 @@ subinterpreter workers in the GUI process.
 On a free-threaded build, the integration proof asserts
 `sys._is_gil_enabled() is False` while the loop and the worker run. Other
 builds skip that assertion. After the soak stops the worker, live threads
-are back to their pre-start count (growth of 0), open file descriptors are
-at most 8 above the pre-start count, and resident memory grows by at most
-32 MiB from the post-warmup sample. The default soak is 2 seconds. Set
-`POUNCE_GUI_SOAK_SECONDS` to run longer. The nightly job runs the same test
-for 600 seconds on Linux and macOS arm64. Details and the #330/#331 follow-up
-are in the
+are back to their pre-start count (growth of 0) and open file descriptors are
+at most 8 above the pre-start count. The soak discards 3 warm-up iterations
+and then checks 10 measured iterations. Resident set size is sampled at the
+end of warm-up and after each measured iteration. The median of those
+successive deltas is at most 1 MiB per iteration. Traced memory from the end
+of warm-up grows by at most 4 MiB. Each iteration is 1 second by default.
+Set `POUNCE_GUI_SOAK_SECONDS` to the total traffic duration to run longer.
+That duration is split across the same iterations, and the same slope check
+applies. The nightly job runs the same test for 600 seconds on Linux and
+macOS arm64. Details and the #330/#331 follow-up are in the
 [free-threaded GUI host](https://github.com/lbliii/pounce/blob/main/docs/design/free-threaded-gui.md)
 note.
 
