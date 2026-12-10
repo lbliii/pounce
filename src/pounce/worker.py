@@ -924,52 +924,82 @@ class Worker:
             header_timeout = self._config.header_timeout
             ka_timeout = self._config.keep_alive_timeout
             awaiting_headers = True  # True until we receive the first request headers
+            # Events h11 parsed from bytes it already holds after a cycle
+            # reset. While this is non-empty the loop must not read the socket.
+            buffered: list = []
+            # Loop time when the first bytes of a still-incomplete request
+            # head arrived. header_timeout bounds the whole head from there,
+            # so a client cannot reset it by trickling bytes (slowloris).
+            head_started: float | None = None
+            loop = asyncio.get_running_loop()
 
             while True:
-                # Read data from the client
-                read_timeout = header_timeout if awaiting_headers else ka_timeout
                 should_sample = self._profile.should_sample()
-                read_start = monotonic_ns() if should_sample else 0
-                try:
-                    data = await asyncio.wait_for(
-                        reader.read(65536),
-                        timeout=read_timeout,
+                served_before = request_count
+                if buffered:
+                    events, buffered = buffered, []
+                    profile_ctx = (
+                        RequestProfile(read_ms=0.0, parse_ms=0.0) if should_sample else None
                     )
-                except TimeoutError:
-                    close_reason = "timeout"
-                    break  # Timeout — close connection
-                except (ConnectionError, OSError):  # fmt: skip
-                    close_reason = "client_disconnect"
-                    break
+                    if await _process_events(events, profile_ctx=profile_ctx):
+                        return
+                else:
+                    # Read data from the client
+                    read_timeout = header_timeout if awaiting_headers else ka_timeout
+                    if head_started is not None:
+                        read_timeout = max(0.0, head_started + header_timeout - loop.time())
+                    read_start = monotonic_ns() if should_sample else 0
+                    try:
+                        data = await asyncio.wait_for(
+                            reader.read(65536),
+                            timeout=read_timeout,
+                        )
+                    except TimeoutError:
+                        close_reason = "timeout"
+                        break  # Timeout — close connection
+                    except (ConnectionError, OSError):  # fmt: skip
+                        close_reason = "client_disconnect"
+                        break
 
-                if not data:
-                    close_reason = "client_disconnect"
-                    break  # Client disconnected
+                    if not data:
+                        close_reason = "client_disconnect"
+                        break  # Client disconnected
 
-                read_ms = elapsed_ms(read_start) if should_sample else 0.0
-                parse_start = monotonic_ns() if should_sample else 0
-                # Parse through the protocol layer
-                try:
-                    events = proto.receive_data(data)
-                except ParseError as exc:
-                    close_reason = "error"
-                    await self._send_error(
-                        writer,
-                        proto,
-                        400,
-                        str(exc),
-                        code=exc.code,
-                        hint=exc.hint,
+                    read_ms = elapsed_ms(read_start) if should_sample else 0.0
+                    parse_start = monotonic_ns() if should_sample else 0
+                    # Parse through the protocol layer
+                    try:
+                        events = proto.receive_data(data)
+                    except ParseError as exc:
+                        close_reason = "error"
+                        await self._send_error(
+                            writer,
+                            proto,
+                            400,
+                            str(exc),
+                            code=exc.code,
+                            hint=exc.hint,
+                        )
+                        break
+
+                    parse_ms = elapsed_ms(parse_start) if should_sample else 0.0
+                    profile_ctx = (
+                        RequestProfile(read_ms=read_ms, parse_ms=parse_ms)
+                        if should_sample
+                        else None
                     )
-                    break
 
-                parse_ms = elapsed_ms(parse_start) if should_sample else 0.0
-                profile_ctx = (
-                    RequestProfile(read_ms=read_ms, parse_ms=parse_ms) if should_sample else None
-                )
+                    if await _process_events(events, profile_ctx=profile_ctx):
+                        return
 
-                if await _process_events(events, profile_ctx=profile_ctx):
-                    return
+                if request_count == served_before:
+                    # Only part of a request head has arrived (h11 returned
+                    # NEED_DATA). Keep reading under the same timeout; the
+                    # cycle cannot be reset until a request was served.
+                    if head_started is None:
+                        head_started = loop.time()
+                    continue
+                head_started = None
 
                 # After processing events, we've handled a request — switch
                 # to keep-alive timeout for the inter-request idle period.
@@ -998,11 +1028,26 @@ class Worker:
                 # Next read is the start of a new request — use header_timeout
                 awaiting_headers = True
 
-                # NOTE: HTTP pipelining (next request buffered in h11
-                # before we call reader.read()) is intentionally not
-                # optimised here.  Pipelining is rarely used by modern
-                # clients.  h11 preserves its buffer across cycles, so
-                # the next reader.read() + receive_data() will flush it.
+                # A pipelined or coalesced follow-up may already be buffered
+                # in h11: the client sent it in the same segment as the end of
+                # the previous request, or the body reader pulled it in while
+                # finishing an early-response body (#330, #335). The client is
+                # waiting for its reply and sends nothing more, so reading the
+                # socket here would stall until header_timeout and drop the
+                # request. Ask h11 for buffered events before any read.
+                try:
+                    buffered = proto.next_events()
+                except ParseError as exc:
+                    close_reason = "error"
+                    await self._send_error(
+                        writer,
+                        proto,
+                        400,
+                        str(exc),
+                        code=exc.code,
+                        hint=exc.hint,
+                    )
+                    break
 
         except Exception as _conn_exc:
             close_reason = "error"

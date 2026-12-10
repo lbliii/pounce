@@ -60,6 +60,26 @@ class H1Protocol:
 
         """
         self._conn.receive_data(data)
+        return self.next_events()
+
+    def next_events(self) -> list[ProtocolEvent]:
+        """Return events h11 can already produce without reading the socket.
+
+        Call this immediately after :meth:`start_new_cycle`. A pipelined or
+        coalesced follow-up request may already sit in h11's buffer, read
+        together with the tail of the previous request. Waiting on the socket
+        instead would stall until the client sends more bytes, which it never
+        does while it waits for the reply. Never use ``receive_data(b"")`` to
+        flush: h11 treats empty input as end of stream.
+
+        Returns:
+            Protocol events parsed from buffered bytes, possibly empty when
+            h11 needs more data.
+
+        Raises:
+            ParseError: If h11 encounters malformed HTTP.
+
+        """
         events: list[ProtocolEvent] = []
 
         while True:
@@ -85,6 +105,11 @@ class H1Protocol:
                     events.append(BodyReceived(data=event.data, more=True))
                 case h11.EndOfMessage():
                     events.append(BodyReceived(data=b"", more=False))
+                    if self._conn.their_state is h11.MUST_CLOSE:
+                        # The client asked to close after this request. Any
+                        # bytes it pipelined behind it are never served, and
+                        # parsing them would turn a valid request into a 400.
+                        break
                 case h11.ConnectionClosed():
                     events.append(ConnectionClosed(reason="client closed"))
 
