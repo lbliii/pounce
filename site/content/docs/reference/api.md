@@ -16,7 +16,7 @@ The `pounce` package exports the following:
 
 ```python
 from pounce import (
-    run, ServerConfig, ASGIApp, Scope, Receive, Send,
+    run, embedded, EmbeddedServer, ServerConfig, ASGIApp, Scope, Receive, Send,
     CORSMiddleware, SecurityHeadersMiddleware, Response,
     StaticFiles, create_static_handler,
     PounceError, LifespanError, ReloadError, SupervisorError, TLSError,
@@ -73,6 +73,34 @@ config = ServerConfig(host="0.0.0.0", port=8000, workers=4)
 print(config.resolve_workers())  # 4
 ```
 
+## `pounce.embedded()`
+
+Run one async worker inside the current process. `start()` and the context
+manager return after lifespan startup, `pounce.worker.startup`, and listener
+accept have succeeded. A failed startup raises the original exception.
+`stop()` drains streams that finish on `pounce.worker.draining` and joins the
+server thread within `shutdown_timeout`.
+
+The helper does not install signal handlers, print a startup banner, or import
+Kida. It serves one async worker, leaves reload and HTTP/3 off, and leaves
+HTTP/2 off unless the caller opts in. `Server.run()` is unchanged.
+
+```python
+import pounce
+
+with pounce.embedded(app) as server:
+    print(server.url)
+```
+
+```python
+server = pounce.EmbeddedServer(app, allowed_hosts=["app.local"])
+url = server.start()
+server.stop()
+```
+
+See [[docs/deployment/embedded|Embedded server]] for Unix sockets, the Host
+check, and the PyInstaller hook.
+
 ## ASGI Types
 
 Pounce exports typed definitions for the ASGI interface:
@@ -117,7 +145,10 @@ from pounce import __version__
 print(__version__)  # e.g., "0.2.0"
 ```
 
-The installed package version, read from `importlib.metadata`.
+The installed package version. `importlib.metadata` supplies it when the
+`bengal-pounce` distribution is present. Frozen bundles that omit that
+metadata receive the version shipped in `pounce._version`, which matches the
+packaged release.
 
 ## Middleware
 
