@@ -8,6 +8,7 @@ on the socket until ``header_timeout`` closes the connection (#340).
 from __future__ import annotations
 
 import socket
+import threading
 
 import pytest
 
@@ -74,3 +75,42 @@ def test_pipelined_requests_in_one_segment_are_all_answered(worker_mode: str) ->
         sock.settimeout(_TIMEOUT)
         sock.sendall(stream)
         assert _read_responses(sock, 3) == [b"/a 0", b"/b 100", b"/c 0"]
+
+
+@pytest.mark.issue(342)
+def test_half_close_right_after_a_streamed_body_still_delivers_it() -> None:
+    """A FIN right behind a streamed body is not a disconnect until it is read."""
+    entered = threading.Event()
+    body = b"x" * 200_000
+
+    @with_lifespan
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        entered.set()
+        size = 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            size += len(message.get("body", b""))
+            if not message.get("more_body", False):
+                break
+        payload = f"{scope['path']} {size}".encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-length", str(len(payload)).encode())],
+            }
+        )
+        await send({"type": "http.response.body", "body": payload})
+
+    with (
+        TestServer(app, worker_mode="async") as server,
+        socket.create_connection((server.host, server.port), timeout=_TIMEOUT) as sock,
+    ):
+        sock.settimeout(_TIMEOUT)
+        sock.sendall(_request("POST", "/up", body)[: -len(body)])
+        assert entered.wait(_TIMEOUT)
+        sock.sendall(body)
+        sock.shutdown(socket.SHUT_WR)
+        assert _read_responses(sock, 1) == [f"/up {len(body)}".encode()]

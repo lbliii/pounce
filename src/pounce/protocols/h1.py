@@ -49,7 +49,8 @@ class H1Protocol:
         """Feed raw bytes from the socket, return parsed protocol events.
 
         Args:
-            data: Raw bytes received from the network.
+            data: Raw bytes received from the network. Empty input is EOF to
+                h11, not a flush of events already buffered.
 
         Returns:
             List of protocol events parsed from the input.
@@ -59,8 +60,16 @@ class H1Protocol:
             LimitError: If the request exceeds configured size limits.
 
         """
-        self._conn.receive_data(data)
+        self.feed(data)
         return self.next_events()
+
+    def feed(self, data: bytes) -> None:
+        """Buffer socket bytes without parsing them.
+
+        Parsing is :meth:`pull_events`. Never pass ``b""`` to flush: h11
+        treats empty input as end of stream.
+        """
+        self._conn.receive_data(data)
 
     def next_events(self) -> list[ProtocolEvent]:
         """Return events h11 can already produce without reading the socket.
@@ -74,7 +83,32 @@ class H1Protocol:
 
         Returns:
             Protocol events parsed from buffered bytes, possibly empty when
-            h11 needs more data.
+            h11 needs more data or the cycle is paused.
+
+        Raises:
+            ParseError: If h11 encounters malformed HTTP.
+
+        """
+        events, _stopped = self.pull_events()
+        return events
+
+    def pull_events(self) -> tuple[list[ProtocolEvent], str]:
+        """Pull events until h11 refuses to parse further.
+
+        The stop reason tells the read owner what to do next:
+
+        - ``need_data``: the buffer cannot produce another event. Read the
+          socket, :meth:`feed` the bytes, then pull again.
+        - ``paused``: the peer finished this cycle and further bytes (often
+          the next pipelined request, or a WebSocket frame after upgrade)
+          must not be parsed yet. Finish the response, call
+          :meth:`start_new_cycle`, then pull again. Do not read the socket
+          in between.
+        - ``must_close``: the peer asked to close, or h11 reported
+          ``ConnectionClosed``. Bytes after a ``Connection: close`` request
+          stay unparsed; calling ``next_event`` on them raises.
+
+        Never use ``receive_data(b"")`` to flush. Empty input is EOF.
 
         Raises:
             ParseError: If h11 encounters malformed HTTP.
@@ -83,13 +117,20 @@ class H1Protocol:
         events: list[ProtocolEvent] = []
 
         while True:
+            # MUST_CLOSE plus leftover bytes raises "Got data when expecting
+            # EOF". Stop before that call so a pipelined follow-up cannot
+            # turn a valid close request into a 400.
+            if self._conn.their_state is h11.MUST_CLOSE:
+                return events, "must_close"
             try:
                 event = self._conn.next_event()
             except h11.RemoteProtocolError as exc:
                 raise ParseError(str(exc), code="POUNCE_PARSE_H11_REJECTED") from exc
 
-            if event is h11.NEED_DATA or event is h11.PAUSED:
-                break
+            if event is h11.NEED_DATA:
+                return events, "need_data"
+            if event is h11.PAUSED:
+                return events, "paused"
 
             match event:
                 case h11.Request():
@@ -105,15 +146,24 @@ class H1Protocol:
                     events.append(BodyReceived(data=event.data, more=True))
                 case h11.EndOfMessage():
                     events.append(BodyReceived(data=b"", more=False))
-                    if self._conn.their_state is h11.MUST_CLOSE:
-                        # The client asked to close after this request. Any
-                        # bytes it pipelined behind it are never served, and
-                        # parsing them would turn a valid request into a 400.
-                        break
                 case h11.ConnectionClosed():
                     events.append(ConnectionClosed(reason="client closed"))
+                    return events, "must_close"
+                case _:
+                    # Server-role h11 only emits the events above. Stop rather
+                    # than spinning if a future h11 build adds another one.
+                    return events, "need_data"
 
-        return events
+    def buffered_trailer(self) -> tuple[bytes, bool]:
+        """Return bytes h11 holds and whether the receive side saw EOF.
+
+        A protocol switch (WebSocket upgrade) must pass these to the next
+        reader. h11 has already taken them out of the socket buffer, and
+        dropping them loses frames that arrived in the same segment as the
+        upgrade request. The bool is h11's trailing-data closed flag.
+        """
+        data, closed = self._conn.trailing_data
+        return data, closed
 
     def send_response(self, status: int, headers: list[tuple[bytes, bytes]]) -> bytes:
         """Serialize a response status line and headers into bytes.

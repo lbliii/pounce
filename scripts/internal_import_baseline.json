@@ -1338,11 +1338,6 @@
     },
     {
       "path": "src/pounce/worker.py",
-      "symbol": "pounce._concurrency.cancel_and_drain",
-      "count": 1
-    },
-    {
-      "path": "src/pounce/worker.py",
       "symbol": "pounce._concurrency.wait_first_completed",
       "count": 1
     },
