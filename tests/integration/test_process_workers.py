@@ -275,3 +275,134 @@ def _pid_alive(pid: int) -> bool:
     if not state:
         return False
     return not state.startswith("Z")
+
+
+def test_process_mode_sigterm_delivers_drain_to_every_worker(tmp_path: Path) -> None:
+    """SIGTERM to the parent drains each forked worker with a bounded 503 (#316).
+
+    Process workers are forked, so the supervisor cannot call
+    ``Worker.start_draining()`` on them. Before #316 the shutdown flag was a
+    ``threading.Event`` that fork copied, so the children never heard about
+    shutdown: they kept answering 200, never ran ``pounce.worker.draining``, and
+    were force-killed when ``shutdown_timeout`` ran out.
+    """
+    drain_log = tmp_path / "lifecycle.log"
+    port = _free_port()
+    env = _server_env()
+    env["PROCESS_DRAIN_LOG"] = str(drain_log)
+    env["PYTHONPATH"] = f"{ROOT}{os.pathsep}{env['PYTHONPATH']}"
+    server_log = tmp_path / "server.log"
+    with server_log.open("wb") as log_fh:
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "pounce",
+                "serve",
+                "--app",
+                "tests.process_drain_app:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+                "--workers",
+                "2",
+                "--worker-mode",
+                "async",
+                "--shutdown-timeout",
+                "4",
+                "--health-check-path",
+                "/readyz",
+                "--no-access-log",
+                "--signage",
+                "off",
+            ],
+            cwd=ROOT,
+            env=env,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    stream: socket.socket | None = None
+    try:
+        children = _wait_for_children(proc.pid, 2)
+        deadline = time.monotonic() + 10.0
+        while True:
+            try:
+                if b"200" in _request(port):
+                    break
+            except OSError:
+                pass
+            assert time.monotonic() < deadline, "server never became ready"
+            time.sleep(0.05)
+
+        # Hold a long-lived streaming request open on one worker process.
+        stream = socket.create_connection(("127.0.0.1", port), timeout=5)
+        stream.sendall(b"GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        head = b""
+        while b"pid=" not in head:
+            chunk = stream.recv(4096)
+            assert chunk, "stream closed before its first event"
+            head += chunk
+        stream_pid = int(head.split(b"pid=", 1)[1].split(b"\n", 1)[0])
+        assert stream_pid in children
+
+        proc.send_signal(signal.SIGTERM)
+
+        # While the stream is still open, a new readiness probe gets the
+        # bounded draining 503 instead of 200 or a silent drop.
+        readiness = b""
+        probe_deadline = time.monotonic() + 1.0
+        while time.monotonic() < probe_deadline:
+            time.sleep(0.1)
+            try:
+                probe = socket.create_connection(("127.0.0.1", port), timeout=1)
+            except OSError:
+                continue
+            with probe:
+                probe.settimeout(1)
+                probe.sendall(
+                    b"GET /readyz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+                )
+                with contextlib.suppress(OSError):
+                    readiness = probe.recv(4096)
+            if readiness:
+                break
+        assert readiness.startswith(b"HTTP/1.1 503"), readiness
+        assert b'"status": "draining"' in readiness or b'"status":"draining"' in readiness
+
+        # The in-flight stream finishes cleanly inside shutdown_timeout.
+        stream.settimeout(5)
+        body = head
+        while not body.endswith(b"0\r\n\r\n"):
+            chunk = stream.recv(4096)
+            if not chunk:
+                break
+            body += chunk
+        assert body.endswith(b"0\r\n\r\n"), body[-200:]
+
+        returncode = proc.wait(timeout=20)
+        output = server_log.read_bytes()
+        assert returncode == 0, output.decode(errors="replace")
+        assert b"Traceback" not in output
+        assert b"did not exit" not in output, output.decode(errors="replace")
+
+        events = drain_log.read_text(encoding="utf-8").splitlines()
+        for pid in children:
+            drains = [
+                e
+                for e in events
+                if e.startswith("pounce.worker.draining:") and e.endswith(f" {pid}")
+            ]
+            assert drains == [f"pounce.worker.draining:shutdown {pid}"], events
+
+        survivors = [pid for pid in children if _pid_alive(pid)]
+        deadline = time.monotonic() + 5.0
+        while survivors and time.monotonic() < deadline:
+            time.sleep(0.1)
+            survivors = [pid for pid in children if _pid_alive(pid)]
+        assert survivors == [], f"orphaned worker processes: {survivors}"
+    finally:
+        if stream is not None:
+            stream.close()
+        _force_kill(proc)
