@@ -1,1 +1,0 @@
-The free-threaded GUI soak discards warm-up iterations and checks the median per-iteration resident-memory slope, plus tracemalloc growth from the end of warm-up. Thread and file-descriptor bounds are unchanged.

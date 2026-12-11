@@ -11,6 +11,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.10.0] — 2026-12-11
+
+### Added
+
+- Add `pounce.embedded` and `EmbeddedServer` for in-process single-worker serving. Readiness waits until lifespan and worker startup finish, startup failures raise the original error, and `stop()` drains open streams within `shutdown_timeout`. Embedded startup does not import Kida or print a banner. A PyInstaller hook collects templates and package metadata, and `pounce.__version__` falls back to the version shipped in the source tree when distribution metadata is missing. ([#332](https://github.com/lbliii/pounce/issues/332))
+- Document the supported desktop layout: one async worker on a background thread, with the GUI event loop on the main thread. A free-threaded integration test checks that the GIL stays off beside that loop and that a soak stays within its recorded thread, file-descriptor, and memory bounds. ([#333](https://github.com/lbliii/pounce/issues/333))
+
+### Changed
+
+- The async HTTP/1.1 worker now has one read owner per connection, so the request body and the connection loop no longer both read the socket. An early response drains at most 64 KiB of unread body (also bounded by request_timeout) and closes the connection when the remainder is larger. ([#342](https://github.com/lbliii/pounce/issues/342))
+- Add a preflight gate for Ruff, formatting, import boundaries, the internal-import ratchet, and ty. No server runtime behavior changes.
+
+### Fixed
+
+- Drain an unfinished HTTP/1.1 request body after an early response so a keep-alive connection can carry the follow-up. Cancelling the body reader left the response complete and the request body incomplete, and the next cycle then dropped the connection. ([#330](https://github.com/lbliii/pounce/issues/330))
+- Stop reporting `http.disconnect` when the async worker finishes reading a streaming POST body. A real peer close, including one that arrives while the response is still streaming, still reaches the application. ([#331](https://github.com/lbliii/pounce/issues/331))
+- Reload mode reports Ready once per start, after lifespan and worker startup succeed. A worker startup failure with `worker_startup_failure="shutdown"` no longer shows Ready before the server exits. ([#338](https://github.com/lbliii/pounce/issues/338))
+- Serve HTTP/1.1 requests that arrive in the same read as the previous request. The async worker now handles a pipelined or coalesced follow-up, including one read together with an early-response body, instead of waiting on the socket until `header_timeout` closed the connection. The sync worker parses carried-over bytes before reading again, a request head split across reads no longer closes the connection, and bytes pipelined after a `Connection: close` request no longer turn it into a 400. ([#342](https://github.com/lbliii/pounce/issues/342))
+- The free-threaded GUI soak discards warm-up iterations and checks the median per-iteration resident-memory slope, plus tracemalloc growth from the end of warm-up. Thread and file-descriptor bounds are unchanged.
+
+
 ## [0.9.3] — 2026-12-05
 
 ### Changed
