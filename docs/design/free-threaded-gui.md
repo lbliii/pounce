@@ -64,19 +64,30 @@ keep-alive connection so a long run does not depend on ephemeral ports.
 
 ## Soak bounds
 
-Samples are current resident set size (not peak `ru_maxrss`), live threads,
-and open file descriptors.
+Samples are current resident set size (not peak `ru_maxrss`), tracemalloc's
+current traced size, live threads, and open file descriptors.
+
+The soak discards 3 warm-up iterations, then records resident set size at the
+end of warm-up and after each of 10 measured iterations. The resident-memory
+slope is the median of those successive deltas, one delta per measured
+iteration (later sample minus earlier sample). An even number of deltas uses
+the integer mean of the two central values. Traced memory is the current
+tracemalloc size at the end of warm-up and again after the last measured
+iteration.
 
 | Resource | Bound |
 | --- | --- |
 | Live threads after the client pool closes, and again after stop | growth of 0 from the matching idle sample |
 | Open file descriptors at those same points | at most 8 above the matching idle or pre-start count |
-| Resident memory from the post-warmup sample to the end of traffic | at most 32 MiB |
+| Median resident-memory slope across measured iterations | at most 1 MiB per iteration |
+| Traced memory from the end of warm-up to the end of traffic | at most 4 MiB |
 
-The default soak is 2 seconds so it fits the normal suite timeout. Set
-`POUNCE_GUI_SOAK_SECONDS` to run longer, and pass a pytest `--timeout` above
-that duration. `.github/workflows/free-threaded-gui-soak.yml` runs the same
-test for 600 seconds on Linux and macOS arm64 with Python 3.14t.
+Each iteration is 1 second by default so the soak fits the normal suite
+timeout. Set `POUNCE_GUI_SOAK_SECONDS` to the total traffic duration to run
+longer. That duration is split evenly across the warm-up and measured
+iterations, and the same median slope check applies. Pass a pytest
+`--timeout` above that duration. `.github/workflows/free-threaded-gui-soak.yml`
+runs the same test for 600 seconds on Linux and macOS arm64 with Python 3.14t.
 
 These ceilings are regression bounds for this harness. They are not a
 capacity or throughput claim.

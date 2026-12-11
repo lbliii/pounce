@@ -10,8 +10,9 @@ not on main. Each sub-check is marked expected-fail only when it still fails,
 so a tree that already contains the repair passes the same check.
 
 The per-PR proof is the ``test`` job in ``.github/workflows/ci.yml`` (Python
-3.14t on Linux and macOS). ``POUNCE_GUI_SOAK_SECONDS`` lengthens the soak.
-The nightly workflow runs it for 600 seconds and requires macOS arm64.
+3.14t on Linux and macOS). ``POUNCE_GUI_SOAK_SECONDS`` is the total traffic
+duration and lengthens each iteration. The nightly workflow runs it for 600
+seconds and requires macOS arm64.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -40,8 +42,13 @@ from tests.conftest import with_lifespan
 # Ceilings recorded in docs/design/free-threaded-gui.md and the embedding guide.
 MAX_THREAD_GROWTH = 0
 MAX_FD_GROWTH = 8
-MAX_RSS_GROWTH_BYTES = 32 * 1024 * 1024
-DEFAULT_SOAK_SECONDS = 2.0
+SOAK_WARMUP_ITERATIONS = 3
+SOAK_MEASURED_ITERATIONS = 10
+# Median of successive per-iteration RSS deltas after the discarded warm-up.
+MAX_RSS_SLOPE_BYTES_PER_ITERATION = 1 * 1024 * 1024
+# tracemalloc current-size growth from the end of warm-up to the last sample.
+MAX_TRACEMALLOC_GROWTH_BYTES = 4 * 1024 * 1024
+DEFAULT_ITERATION_SECONDS = 1.0
 NIGHTLY_SOAK_SECONDS = 600
 CONCURRENT_REQUESTS = 32
 SOAK_IN_FLIGHT = 8
@@ -92,15 +99,24 @@ def _assert_gil_off() -> None:
         raise GilEnabledError("sys._is_gil_enabled() is not False")
 
 
-def _soak_seconds() -> float:
-    raw = os.environ.get("POUNCE_GUI_SOAK_SECONDS", str(DEFAULT_SOAK_SECONDS))
+def _iteration_seconds() -> float:
+    """Seconds of traffic in one warm-up or measured iteration.
+
+    ``POUNCE_GUI_SOAK_SECONDS``, when set, is the total traffic duration split
+    evenly across warm-up and measured iterations. Unset, each iteration runs
+    for ``DEFAULT_ITERATION_SECONDS``.
+    """
+    raw = os.environ.get("POUNCE_GUI_SOAK_SECONDS")
+    if raw is None:
+        return DEFAULT_ITERATION_SECONDS
     try:
-        value = float(raw)
+        total = float(raw)
     except ValueError:
         pytest.fail(f"POUNCE_GUI_SOAK_SECONDS must be a number, got {raw!r}")
-    if value <= 0:
+    if total <= 0:
         pytest.fail(f"POUNCE_GUI_SOAK_SECONDS must be positive, got {raw!r}")
-    return value
+    iterations = SOAK_WARMUP_ITERATIONS + SOAK_MEASURED_ITERATIONS
+    return total / iterations
 
 
 def _thread_count() -> int:
@@ -157,6 +173,24 @@ def _rss_bytes() -> int:
     return int(output.strip()) * 1024
 
 
+def _median_rss_slope(samples: list[int]) -> int:
+    """Median of successive resident-set deltas, in bytes per iteration.
+
+    ``samples[0]`` is the resident set size at the end of warm-up. Each later
+    sample is taken after one measured iteration, so each delta is one
+    iteration. An even number of deltas uses the integer mean of the two
+    central values.
+    """
+    if len(samples) < 2:
+        raise AssertionError("RSS slope needs at least two samples")
+    deltas = [samples[index + 1] - samples[index] for index in range(len(samples) - 1)]
+    ordered = sorted(deltas)
+    mid = len(ordered) // 2
+    if len(ordered) % 2 == 1:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) // 2
+
+
 def _settle(predicate: Callable[[], bool], *, timeout: float = 1.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -164,6 +198,23 @@ def _settle(predicate: Callable[[], bool], *, timeout: float = 1.0) -> bool:
             return True
         time.sleep(0.02)
     return predicate()
+
+
+def _require_idle(idle_threads: int, idle_fds: int) -> tuple[int, int]:
+    """Wait until threads and fds are back inside the recorded ceilings."""
+
+    def _back_to_idle() -> bool:
+        return (
+            _thread_count() <= idle_threads + MAX_THREAD_GROWTH
+            and _fd_count() <= idle_fds + MAX_FD_GROWTH
+        )
+
+    if not _settle(_back_to_idle):
+        raise AssertionError(
+            f"soak leaked while the worker stayed up: threads {_live_threads()} "
+            f"(idle {idle_threads}), fds {_fd_count()} (idle {idle_fds})"
+        )
+    return _thread_count(), _fd_count()
 
 
 def _format_thread_errors(errors: list[threading.ExceptHookArgs]) -> str:
@@ -391,6 +442,18 @@ def _get(host: str, port: int, path: str, *, timeout: float = 5.0) -> tuple[int,
         return response.status, response.read()
     finally:
         conn.close()
+
+
+def _run_soak_iteration(host: str, port: int, paths: tuple[str, ...], seconds: float) -> None:
+    """Keep ``SOAK_IN_FLIGHT`` connections busy for ``seconds``."""
+    deadline = time.monotonic() + seconds
+    with ThreadPoolExecutor(max_workers=SOAK_IN_FLIGHT) as pool:
+        futures = [
+            pool.submit(_keepalive_until, host, port, paths, deadline)
+            for _index in range(SOAK_IN_FLIGHT)
+        ]
+        for future in futures:
+            future.result(timeout=seconds + 10)
 
 
 def _keepalive_until(host: str, port: int, paths: tuple[str, ...], deadline: float) -> None:
@@ -702,57 +765,85 @@ def test_tkinter_mainloop_beside_async_worker_when_available() -> None:
         gc.collect()
 
 
-def test_soak_stays_within_recorded_bounds() -> None:
-    """Short in CI. Set POUNCE_GUI_SOAK_SECONDS for the nightly 600 second run.
+def test_rss_slope_is_the_median_of_successive_deltas() -> None:
+    """The soak slope is the median of per-iteration RSS deltas.
 
-    The suite timeout is 60 seconds. A longer soak needs ``--timeout`` above
-    the duration, which the nightly workflow sets.
+    An even number of deltas uses the integer mean of the two central values.
     """
-    seconds = _soak_seconds()
+    assert _median_rss_slope([10, 12, 12, 15]) == 2
+    assert _median_rss_slope([0, 1, 101]) == 50
+
+
+def test_soak_stays_within_recorded_bounds() -> None:
+    """Short in CI. Set POUNCE_GUI_SOAK_SECONDS to the total traffic duration.
+
+    The nightly workflow sets that to 600 seconds. The suite timeout is 60
+    seconds, so a longer soak needs ``--timeout`` above the duration, which
+    the nightly workflow sets.
+
+    Warm-up iterations are discarded. Resident set size is sampled at the end
+    of warm-up and after each measured iteration. The bound is the median of
+    those successive deltas.
+    """
+    iteration_seconds = _iteration_seconds()
+    total_iterations = SOAK_WARMUP_ITERATIONS + SOAK_MEASURED_ITERATIONS
+    total_seconds = iteration_seconds * total_iterations
     observed: dict[str, int] = {}
+    rss_samples: list[int] = []
 
     with embedded_session(_desktop_app()) as server:
         status, body = _get(server.host, server.port, "/small")
         assert status == 200
         assert body == _SMALL
-        baseline_rss = _rss_bytes()
 
         def traffic() -> None:
             host, port = server.host, server.port
             paths = ("/small", "/htmx", "/large", "/events")
             idle_threads = _thread_count()
             idle_fds = _fd_count()
-            deadline = time.monotonic() + seconds
-            with ThreadPoolExecutor(max_workers=SOAK_IN_FLIGHT) as pool:
-                futures = [
-                    pool.submit(_keepalive_until, host, port, paths, deadline)
-                    for _index in range(SOAK_IN_FLIGHT)
-                ]
-                for future in futures:
-                    future.result(timeout=seconds + 10)
-
-            def _back_to_idle() -> bool:
-                return (
-                    _thread_count() <= idle_threads + MAX_THREAD_GROWTH
-                    and _fd_count() <= idle_fds + MAX_FD_GROWTH
-                )
-
-            if not _settle(_back_to_idle):
-                raise AssertionError(
-                    f"soak leaked while the worker stayed up: threads {_live_threads()} "
-                    f"(idle {idle_threads}), fds {_fd_count()} (idle {idle_fds})"
-                )
-            observed["threads"] = _thread_count()
-            observed["fds"] = _fd_count()
-            observed["rss"] = _rss_bytes()
+            threads = idle_threads
+            fds = idle_fds
+            samples: list[int] = []
+            traced_after_warmup = 0
+            traced_end = 0
+            tracing_started = False
+            try:
+                if not tracemalloc.is_tracing():
+                    tracemalloc.start()
+                    tracing_started = True
+                for _index in range(SOAK_WARMUP_ITERATIONS):
+                    _run_soak_iteration(host, port, paths, iteration_seconds)
+                    threads, fds = _require_idle(idle_threads, idle_fds)
+                traced_after_warmup = tracemalloc.get_traced_memory()[0]
+                samples = [_rss_bytes()]
+                for _index in range(SOAK_MEASURED_ITERATIONS):
+                    _run_soak_iteration(host, port, paths, iteration_seconds)
+                    threads, fds = _require_idle(idle_threads, idle_fds)
+                    samples.append(_rss_bytes())
+                traced_end = tracemalloc.get_traced_memory()[0]
+            finally:
+                if tracing_started:
+                    tracemalloc.stop()
+            rss_samples.extend(samples)
+            observed["threads"] = threads
+            observed["fds"] = fds
             observed["idle_threads"] = idle_threads
             observed["idle_fds"] = idle_fds
+            observed["traced_growth"] = traced_end - traced_after_warmup
 
-        beside_gui(traffic, timeout=seconds + 30)
+        # Pool shutdown and the idle settle sit outside the traffic deadline.
+        beside_gui(traffic, timeout=total_seconds + total_iterations * 2 + 15)
         assert observed["threads"] <= observed["idle_threads"] + MAX_THREAD_GROWTH
         assert observed["fds"] <= observed["idle_fds"] + MAX_FD_GROWTH
-        growth = observed["rss"] - baseline_rss
-        assert growth <= MAX_RSS_GROWTH_BYTES, f"RSS grew by {growth} bytes"
+        assert len(rss_samples) == SOAK_MEASURED_ITERATIONS + 1
+        slope = _median_rss_slope(rss_samples)
+        assert slope <= MAX_RSS_SLOPE_BYTES_PER_ITERATION, (
+            f"median RSS slope {slope} bytes per iteration "
+            f"over {iteration_seconds:.3f}s iterations; samples {rss_samples}"
+        )
+        assert observed["traced_growth"] <= MAX_TRACEMALLOC_GROWTH_BYTES, (
+            f"tracemalloc grew by {observed['traced_growth']} bytes from the end of warm-up"
+        )
 
 
 def test_docs_record_gui_model_and_soak_bounds() -> None:
@@ -761,6 +852,8 @@ def test_docs_record_gui_model_and_soak_bounds() -> None:
     contract = (_ROOT / "docs/design/core-contract.md").read_text(encoding="utf-8")
     embedding = (_ROOT / "site/content/docs/deployment/embedding.md").read_text(encoding="utf-8")
     workers = (_ROOT / "site/content/docs/deployment/workers.md").read_text(encoding="utf-8")
+    slope_mib = MAX_RSS_SLOPE_BYTES_PER_ITERATION // (1024 * 1024)
+    traced_mib = MAX_TRACEMALLOC_GROWTH_BYTES // (1024 * 1024)
     for text in (design, contract, embedding, workers):
         assert "one async worker" in text
         assert "main thread" in text
@@ -769,9 +862,13 @@ def test_docs_record_gui_model_and_soak_bounds() -> None:
         assert "sys._is_gil_enabled()" in text
         assert "growth of 0" in text
         assert f"at most {MAX_FD_GROWTH}" in text
-        assert f"{MAX_RSS_GROWTH_BYTES // (1024 * 1024)} MiB" in text
+        assert f"{SOAK_WARMUP_ITERATIONS} warm-up" in text
+        assert f"{SOAK_MEASURED_ITERATIONS} measured" in text
+        assert "median" in text
+        assert f"at most {slope_mib} MiB per iteration" in text
+        assert f"at most {traced_mib} MiB" in text
         assert "POUNCE_GUI_SOAK_SECONDS" in text
-        assert f"{int(DEFAULT_SOAK_SECONDS)} seconds" in text
+        assert f"{int(DEFAULT_ITERATION_SECONDS)} second" in text
         assert f"{NIGHTLY_SOAK_SECONDS} seconds" in text
     assert "_start_embedded" in design
     assert "pounce.embedded" in design

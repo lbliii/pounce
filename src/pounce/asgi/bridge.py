@@ -48,6 +48,24 @@ class SendState:
     response_complete: bool = False  # True after final http.response.body
     streaming: bool = False  # True for SSE or chunked (no Content-Length)
     client_disconnected: bool = False
+    # Set before the response head is serialized when an unread HTTP/1.1
+    # body will not be drained. create_send adds Connection: close so h11
+    # will not treat the connection as reusable.
+    close_connection: bool = False
+
+
+def _ensure_connection_close(
+    headers: list[tuple[bytes, bytes]],
+) -> list[tuple[bytes, bytes]]:
+    """Return headers that ask the client to close after this response.
+
+    Replaces any existing ``Connection`` header. h11 disables keep-alive when
+    it sees ``close`` on the response, which is what makes a later
+    ``start_next_cycle`` fail instead of serving a pipelined follow-up.
+    """
+    kept = [(name, value) for name, value in headers if name.lower() != b"connection"]
+    kept.append((b"connection", b"close"))
+    return kept
 
 
 def is_streaming_response(headers: list[tuple[bytes, bytes]]) -> bool:
@@ -303,6 +321,7 @@ def create_send(
     sendfile_fn: SendfileCallable | None = None,
     compression_min_size: int = 0,
     on_stream_start: Callable[[], None] | None = None,
+    prepare_headers: Callable[[list[tuple[bytes, bytes]]], list[tuple[bytes, bytes]]] | None = None,
 ) -> Send:
     """Create an ASGI send callable that streams to the transport.
 
@@ -486,6 +505,17 @@ def create_send(
             # Inject extra response headers (e.g. Use-As-Dictionary for RFC 9842)
             if extra_headers:
                 headers.extend(extra_headers)
+
+            # The HTTP/1.1 read owner sets close_connection when this response
+            # starts before the request body is finished and the unread
+            # remainder will not be drained. The head is not on the wire yet
+            # (it is still this headers list), so Connection: close still
+            # reaches h11. If the head had already been sent, the owner
+            # closes the socket after the response instead.
+            if prepare_headers is not None:
+                headers = prepare_headers(headers)
+            if state.close_connection:
+                headers = _ensure_connection_close(headers)
 
             # Bodyless responses (RFC 9110 §6.4.1): 1xx, 204, 304 MUST NOT
             # contain a message body.  Disable compression so the compressor's
