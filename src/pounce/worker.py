@@ -1352,8 +1352,19 @@ class Worker:
 
         """
         loop = asyncio.get_running_loop()
+        # A forked process worker must not outlive its supervisor: if the
+        # supervisor dies without a clean shutdown (SIGKILL, crash, OOM) the
+        # child is re-parented and would keep the listener bound forever (#305).
+        supervisor_pid = os.getppid() if self._drain_on_shutdown else None
         while not ext_event.is_set():
             await asyncio.sleep(0.05)
+            if supervisor_pid is not None and os.getppid() != supervisor_pid:
+                self._logger.warning(
+                    "Worker %d: supervisor process %d exited - draining and stopping",
+                    self._worker_id,
+                    supervisor_pid,
+                )
+                break
         if self._drain_on_shutdown:
             # Process worker: the shared shutdown event is the supervisor's
             # drain command. Mark draining BEFORE waking ``_serve`` so teardown
