@@ -156,8 +156,8 @@
         "site/content/docs/deployment/embedding.md",
         "site/content/docs/deployment/workers.md"
       ],
-      "patterns": ["one async worker", "32 MiB"],
-      "proof": "tests/integration/test_free_threaded_gui.py runs one async worker on a background thread beside a main-thread loop. On a free-threaded build it asserts sys._is_gil_enabled() is false. The 3.14t CI test job covers Linux and macOS; the nightly soak workflow runs the recorded 600 second bound on those runners and requires arm64 on macOS.",
+      "patterns": ["one async worker", "1 MiB per iteration"],
+      "proof": "tests/integration/test_free_threaded_gui.py runs one async worker on a background thread beside a main-thread loop. On a free-threaded build it asserts sys._is_gil_enabled() is false. The soak discards warm-up iterations and bounds the median resident-memory slope at 1 MiB per iteration, with traced-memory growth bounded from the end of warm-up. The 3.14t CI test job covers Linux and macOS; the nightly soak workflow runs that same slope check for 600 seconds on those runners and requires arm64 on macOS.",
       "notes": "Scoped to one async worker with the GUI on the main thread. It does not cover multi-worker, process-worker, or subinterpreter operation beside a GUI, and it does not include the #332 embedded GIL-reenable guard. Streaming POST disconnect and early-303 keep-alive follow-up stay expected-fail on main until PR #335."
     }
   ],
