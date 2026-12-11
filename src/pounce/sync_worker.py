@@ -44,6 +44,7 @@ from pounce._response_frame import (
 )
 from pounce._timing import elapsed_ms, monotonic_ns
 from pounce._types import ASGIApp
+from pounce.asgi import connection_peer, reset_connection_peer, set_connection_peer
 from pounce.asgi.bridge import is_streaming_response
 from pounce.asgi.sync_bridge import NeedsAsyncError, call_asgi_sync
 from pounce.async_pool import AsyncPool, StreamingHandoff, WebSocketHandoff
@@ -59,6 +60,7 @@ from pounce.lifecycle import (
     next_connection_id,
 )
 from pounce.lifecycle import monotonic_ns as lifecycle_ns
+from pounce.net.listener import admit_unix_peer
 from pounce.protocols._base import RequestReceived
 from pounce.sync_protocol import RawRequest, SyncApp
 
@@ -611,6 +613,16 @@ class SyncWorker:
         self, conn: socket.socket, addr: tuple[str, int], runner: asyncio.Runner
     ) -> None:
         """Handle a single TCP connection through request-response cycles."""
+        peer_token = None
+        if self._config.uds is not None:
+            # Unix-socket peer credentials (pounce#334): read once at accept,
+            # before any request bytes or the ASGI app. TCP never gets here.
+            admitted, peer = admit_unix_peer(conn, self._config)
+            if not admitted:
+                with contextlib.suppress(OSError, ConnectionError):
+                    conn.close()
+                return
+            peer_token = set_connection_peer(peer.as_scope() if peer is not None else None)
         with self._conn_lock:
             self._active_connections += 1
         handed_off = False
@@ -622,6 +634,8 @@ class SyncWorker:
             if not handed_off:
                 with contextlib.suppress(OSError, ConnectionError):
                     conn.close()
+            if peer_token is not None:
+                reset_connection_peer(peer_token)
 
     def _handle_connection_impl(
         self, conn: socket.socket, addr: tuple[str, int], runner: asyncio.Runner
@@ -701,6 +715,7 @@ class SyncWorker:
                                 client=client,
                                 server=server,
                                 scope={},
+                                peer=connection_peer(),
                             )
                         )
                         return True

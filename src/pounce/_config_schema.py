@@ -58,6 +58,7 @@ _BETA_FIELD_PREFIXES: tuple[str, ...] = (
     "otel_",
     "sentry_",
     "metrics_",
+    "uds_allowed_uids",
 )
 
 _BETA_STABILITY_NOTE = (
@@ -278,6 +279,7 @@ INFO_ALLOWLIST: dict[str, Classification] = {
     "health_check_path": "REDACT_TO_BOOL",
     "uds": "REDACT_TO_BOOL",
     "uds_permissions": "EXPOSE",
+    "uds_allowed_uids": "REDACT_TO_BOOL",
     # TLS
     "ssl_certfile": "REDACT_TO_BOOL",
     "ssl_keyfile": "REDACT_TO_BOOL",

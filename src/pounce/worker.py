@@ -54,6 +54,7 @@ from pounce._timeouts import drain_with_timeout
 from pounce._timing import ServerTiming, elapsed_ms, monotonic_ns
 from pounce._types import ASGIApp, Receive, Send
 from pounce._ws_handler import handle_websocket
+from pounce.asgi import set_connection_peer
 from pounce.asgi.bridge import (
     SendState,
     create_disconnect_receive,
@@ -76,6 +77,7 @@ from pounce.lifecycle import (
 from pounce.lifecycle import (
     monotonic_ns as lifecycle_ns,
 )
+from pounce.net.listener import admit_unix_peer
 from pounce.protocols._base import (
     BodyReceived,
     ConnectionClosed,
@@ -1436,6 +1438,20 @@ class Worker:
             )
             return
 
+        # Unix-socket peer credentials (pounce#334): read once at accept, before
+        # any request bytes or the ASGI app. The value lives in this
+        # connection task's context, so H1, H2, and WebSocket scopes see it.
+        # TCP connections skip this entirely (no getsockopt on the TCP path).
+        raw_sock = writer.get_extra_info("socket")
+        if raw_sock is not None and raw_sock.family == socket.AF_UNIX:
+            admitted, peer = admit_unix_peer(raw_sock, self._config)
+            if not admitted:
+                writer.close()
+                with contextlib.suppress(OSError, ConnectionError):
+                    await writer.wait_closed()
+                return
+            set_connection_peer(peer.as_scope() if peer is not None else None)
+
         # Connection backpressure — reject when at capacity.
         # Send a minimal HTTP 503 response with Retry-After instead of
         # silently closing, so clients get actionable feedback.
@@ -1464,7 +1480,6 @@ class Worker:
             return
 
         # Disable Nagle's algorithm for low-latency request-response
-        raw_sock = writer.get_extra_info("socket")
         if raw_sock is not None and raw_sock.family in (socket.AF_INET, socket.AF_INET6):
             raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 

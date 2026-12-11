@@ -186,6 +186,9 @@ class ServerConfig:
     # Unix domain socket (mutually exclusive with host/port)
     uds: str | None = None
     uds_permissions: int = 0o660  # File mode for UDS socket (default: owner+group rw)
+    # Peer uids allowed on the Unix socket (None = file mode is the only check).
+    # A connection from any other uid is closed before the ASGI app runs.
+    uds_allowed_uids: frozenset[int] | None = None
 
     # TLS (optional — phase 3)
     ssl_certfile: str | None = None
@@ -381,6 +384,23 @@ class ServerConfig:
         if self.uds is not None and not self.uds:
             msg = "uds must be a non-empty path or None"
             raise ValueError(msg)
+        if self.uds_allowed_uids is not None:
+            uids = self.uds_allowed_uids
+            if isinstance(uids, (str, bytes, int)):
+                msg = f"uds_allowed_uids must be a collection of uids or None (got {uids!r})"
+                raise ValueError(msg)
+            if not isinstance(uids, frozenset):
+                uids = frozenset(uids)
+                object.__setattr__(self, "uds_allowed_uids", uids)
+            if not uids:
+                msg = "uds_allowed_uids must be a non-empty set of uids or None"
+                raise ValueError(msg)
+            if any(isinstance(u, bool) or not isinstance(u, int) or u < 0 for u in uids):
+                msg = f"uds_allowed_uids must contain non-negative integer uids (got {sorted(uids, key=str)!r})"
+                raise ValueError(msg)
+            if self.uds is None:
+                msg = "uds_allowed_uids requires uds (peer credentials exist only on Unix sockets)"
+                raise ValueError(msg)
         if self.signage is not None:
             from pounce.display import _VALID_SIGNAGE
 

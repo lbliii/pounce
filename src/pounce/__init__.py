@@ -138,6 +138,7 @@ class ServerConfigKwargs(TypedDict, total=False):
     introspection_path: str
     uds: str | None
     uds_permissions: int
+    uds_allowed_uids: frozenset[int] | None
     ssl_certfile: str | None
     ssl_keyfile: str | None
     static_files: dict[str, str]

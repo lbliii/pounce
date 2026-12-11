@@ -66,6 +66,7 @@ from the request path when disabled. Inspect the live classification with
 | `port` | `int` | `8000` | Bind port (0-65535) |
 | `uds` | `str \| None` | `None` | Unix domain socket path. Mutually exclusive with `host`/`port`. |
 | `uds_permissions` | `int` | `0o660` | File mode applied to created Unix domain sockets. |
+| `uds_allowed_uids` | `frozenset[int] \| None` | `None` | Beta. Peer uids allowed on the Unix socket; other uids are closed before the app runs. See [Unix Socket Peer Credentials](#unix-socket-peer-credentials). |
 
 ### Workers
 
@@ -290,6 +291,63 @@ The queue is **per worker in every mode** (it uses a per-event-loop `asyncio.Sem
 | `sentry_release` | `str \| None` | `None` | Release version (e.g. `"myapp@1.0.0"`) |
 | `sentry_traces_sample_rate` | `float` | `0.1` | Performance monitoring sample rate (0.0-1.0) |
 | `sentry_profiles_sample_rate` | `float` | `0.1` | Profiling sample rate (0.0-1.0) |
+::::
+
+## Unix Socket Peer Credentials
+
+On a Unix domain socket (`uds`), Pounce reads the connecting process's
+identity from the kernel once, when it accepts the connection, and puts it in
+the ASGI scope:
+
+```python
+peer = scope.get("extensions", {}).get("pounce.peer")
+# {"uid": 501, "gid": 20, "pid": 4321} on a Unix socket; absent on TCP
+```
+
+`scope["client"]` is unchanged. It stays an ASGI `(host, port)` pair because
+middleware compares that shape.
+
+| Platform | Source | `pid` |
+|----------|--------|-------|
+| Linux | `SO_PEERCRED` | Yes. `None` when the peer is in another pid namespace (the kernel reports 0). |
+| macOS | `getpeereid` for uid/gid, `LOCAL_PEERPID` for pid | When the kernel provides it, otherwise `None`. |
+| Other (BSDs, Windows) | Not read | Extension absent. |
+
+`pid` is an `int` or `None`, never a guess. `gid` is the peer's effective
+(primary) group, not its supplementary groups.
+
+### Restricting uids (beta)
+
+`uds_allowed_uids` closes a Unix socket connection before the ASGI app runs
+when the peer's uid is not in the set. Pounce logs a warning on the
+`pounce.net` logger with the refused uid, gid, and pid and sends no response.
+If the allowlist is set and the kernel gives no credentials, the connection is
+refused too. `None` (the default) keeps today's behavior: the socket file
+mode from `uds_permissions` is the only check. The allowlist is defense in
+depth on top of the file mode, not a replacement for it.
+
+```python
+import os
+from pounce import ServerConfig
+
+config = ServerConfig(
+    uds="/run/myapp/service.sock",
+    uds_permissions=0o600,
+    uds_allowed_uids=frozenset({os.getuid()}),
+)
+```
+
+It applies to the async and sync workers, the subinterpreter worker, and
+`pounce.embedded`. It is not a CLI flag; set it in Python or in the config file.
+
+::::{note}
+This is for CLI, agent, and MCP clients on the same machine. A native web view
+loads `http://127.0.0.1:<port>/` and never connects to the Unix socket, so it
+still needs its own credential (for example a launch ticket). Peer
+credentials also do not identify a client that reaches the socket through an
+SSH forward, a proxy, or a container boundary: the uid you see is the
+forwarder's. See the
+[design note](https://github.com/lbliii/pounce/blob/main/docs/design/uds-peer-credentials.md).
 ::::
 
 ## Programmatic Usage

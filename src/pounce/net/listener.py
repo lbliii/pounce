@@ -19,7 +19,10 @@ import errno
 import logging
 import os
 import socket
+import struct
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from pounce.config import ServerConfig
 
@@ -415,3 +418,142 @@ def _bind_udp_socket(
                 "Try a port > 1024 or run with elevated permissions."
             ) from exc
         raise
+
+
+# ---------------------------------------------------------------------------
+# Unix-socket peer credentials (pounce#334, docs/design/uds-peer-credentials.md)
+# ---------------------------------------------------------------------------
+#
+# Read once at accept, on AF_UNIX connections only, and carried for the
+# lifetime of the connection via pounce.asgi.set_connection_peer, which the
+# ASGI scope builder turns into scope["extensions"]["pounce.peer"]. TCP
+# connections never reach read_peer_credentials, so they pay no getsockopt.
+
+# macOS <sys/un.h>: socket level SOL_LOCAL is 0, LOCAL_PEERPID is 0x002.
+_DARWIN_SOL_LOCAL = 0
+_DARWIN_LOCAL_PEERPID = 0x002
+# Linux <sys/socket.h>: struct ucred { pid_t pid; uid_t uid; gid_t gid; }.
+_LINUX_UCRED = struct.Struct("3i")
+# The socket module only defines SO_PEERCRED on Linux; read it at runtime.
+_LINUX_SO_PEERCRED: int = getattr(socket, "SO_PEERCRED", 17)
+_DARWIN_PID = struct.Struct("i")
+
+_darwin_getpeereid: Callable[[int], tuple[int, int] | None] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PeerCredentials:
+    """Identity of the process at the other end of a Unix domain socket.
+
+    ``pid`` is ``None`` when the kernel does not report it. It is never a
+    guess. On Linux a peer in another pid namespace reports pid 0, which
+    is stored as ``None``.
+    """
+
+    uid: int
+    gid: int
+    pid: int | None
+
+    def as_scope(self) -> dict[str, int | None]:
+        """Return the ``scope["extensions"]["pounce.peer"]`` mapping."""
+        return {"uid": self.uid, "gid": self.gid, "pid": self.pid}
+
+
+def peer_credentials_supported() -> bool:
+    """Return True when this platform has a peer-credential API Pounce reads."""
+    return sys.platform.startswith("linux") or sys.platform == "darwin"
+
+
+def _load_darwin_getpeereid() -> Callable[[int], tuple[int, int] | None]:
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    fn = libc.getpeereid
+    fn.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]
+    fn.restype = ctypes.c_int
+
+    def getpeereid(fd: int) -> tuple[int, int] | None:
+        uid = ctypes.c_uint32()
+        gid = ctypes.c_uint32()
+        if fn(fd, ctypes.byref(uid), ctypes.byref(gid)) != 0:
+            logger.debug("getpeereid failed: errno %d", ctypes.get_errno())
+            return None
+        return uid.value, gid.value
+
+    return getpeereid
+
+
+def _read_linux(sock: socket.socket) -> PeerCredentials:
+    raw = sock.getsockopt(socket.SOL_SOCKET, _LINUX_SO_PEERCRED, _LINUX_UCRED.size)
+    pid, uid, gid = _LINUX_UCRED.unpack(raw)
+    return PeerCredentials(uid=uid, gid=gid, pid=pid if pid > 0 else None)
+
+
+def _read_darwin(sock: socket.socket) -> PeerCredentials | None:
+    global _darwin_getpeereid
+    if _darwin_getpeereid is None:
+        _darwin_getpeereid = _load_darwin_getpeereid()
+    ids = _darwin_getpeereid(sock.fileno())
+    if ids is None:
+        return None
+    pid: int | None
+    try:
+        raw = sock.getsockopt(_DARWIN_SOL_LOCAL, _DARWIN_LOCAL_PEERPID, _DARWIN_PID.size)
+        (pid,) = _DARWIN_PID.unpack(raw)
+    except OSError as exc:
+        logger.debug("LOCAL_PEERPID unavailable: %s", exc)
+        pid = None
+    return PeerCredentials(uid=ids[0], gid=ids[1], pid=pid if pid is not None and pid > 0 else None)
+
+
+def read_peer_credentials(sock: socket.socket) -> PeerCredentials | None:
+    """Read the peer's uid, gid, and pid from a connected AF_UNIX socket.
+
+    Linux uses ``SO_PEERCRED``. macOS uses ``getpeereid`` for uid/gid and
+    ``LOCAL_PEERPID`` at ``SOL_LOCAL`` for the pid. Other platforms, and
+    sockets whose peer has already gone, return ``None``.
+
+    Call this only from the accept path on a socket Pounce owns.
+    """
+    try:
+        if sys.platform.startswith("linux"):
+            return _read_linux(sock)
+        if sys.platform == "darwin":
+            return _read_darwin(sock)
+    except OSError as exc:
+        logger.debug("Could not read Unix socket peer credentials: %s", exc)
+    return None
+
+
+def admit_unix_peer(
+    sock: socket.socket, config: ServerConfig
+) -> tuple[bool, PeerCredentials | None]:
+    """Read an accepted AF_UNIX connection's peer and apply ``uds_allowed_uids``.
+
+    Returns ``(admitted, peer)``. With ``uds_allowed_uids=None`` every peer is
+    admitted (the socket file mode is the only check). With a set, a peer
+    whose uid is outside it, or whose credentials cannot be read, is refused
+    and logged; the caller closes the connection before the ASGI app runs.
+    """
+    peer = read_peer_credentials(sock)
+    allowed = config.uds_allowed_uids
+    if allowed is None:
+        return True, peer
+    if peer is None:
+        logger.warning(
+            "Refused Unix socket connection on %s: peer credentials unavailable "
+            "and uds_allowed_uids is set",
+            config.uds,
+        )
+        return False, None
+    if peer.uid not in allowed:
+        logger.warning(
+            "Refused Unix socket connection on %s from uid=%d gid=%d pid=%s: "
+            "uid not in uds_allowed_uids",
+            config.uds,
+            peer.uid,
+            peer.gid,
+            peer.pid if peer.pid is not None else "unknown",
+        )
+        return False, peer
+    return True, peer

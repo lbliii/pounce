@@ -11,6 +11,7 @@ Modules:
 
 """
 
+from pounce.asgi._scope import connection_peer, reset_connection_peer, set_connection_peer
 from pounce.asgi.bridge import SendState, build_scope, create_receive, create_send
 from pounce.asgi.h2_bridge import build_h2_scope, create_h2_receive, create_h2_send
 from pounce.asgi.lifespan import run_lifespan
@@ -21,11 +22,14 @@ __all__ = [
     "build_h2_scope",
     "build_scope",
     "build_ws_scope",
+    "connection_peer",
     "create_h2_receive",
     "create_h2_send",
     "create_receive",
     "create_send",
     "create_ws_receive",
     "create_ws_send",
+    "reset_connection_peer",
     "run_lifespan",
+    "set_connection_peer",
 ]

@@ -88,6 +88,11 @@ server = pounce.embedded(app, allowed_hosts=["app.local"])
 path, `socket_path` reads it, and `url` raises because there is no TCP port.
 `stop()` removes the socket file.
 
+On Linux and macOS each request on the socket carries the client's uid, gid,
+and pid in `scope["extensions"]["pounce.peer"]`, and `uds_allowed_uids` can
+refuse other uids. See
+[Unix Socket Peer Credentials](../configuration/server-config.md#unix-socket-peer-credentials).
+
 ## Frozen apps
 
 The `pyinstaller40` entry point `pounce._pyinstaller:get_hook_dirs` points

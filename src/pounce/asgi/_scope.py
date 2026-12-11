@@ -6,12 +6,35 @@ conversion used by all three bridges (HTTP/1.1, HTTP/2, WebSocket).
 
 """
 
+from contextvars import ContextVar, Token
 from typing import Any
 from urllib.parse import unquote
 
 from pounce.protocols._base import RequestReceived
 
 _ASGI_VERSION: dict[str, str] = {"version": "3.0", "spec_version": "2.4"}
+
+type PeerScope = dict[str, int | None]
+
+# Unix-socket peer identity for the connection being served (pounce#334).
+# Workers set it once at accept (per connection task or worker thread);
+# build_base_scope copies it into scope["extensions"]["pounce.peer"].
+_connection_peer: ContextVar[PeerScope | None] = ContextVar("pounce_connection_peer", default=None)
+
+
+def set_connection_peer(peer: PeerScope | None) -> Token[PeerScope | None]:
+    """Bind the ``{"uid", "gid", "pid"}`` peer mapping to the current connection."""
+    return _connection_peer.set(peer)
+
+
+def reset_connection_peer(token: Token[PeerScope | None]) -> None:
+    """Undo set_connection_peer() when a reused worker thread finishes a connection."""
+    _connection_peer.reset(token)
+
+
+def connection_peer() -> PeerScope | None:
+    """Return the peer mapping bound to the current connection (None on TCP)."""
+    return _connection_peer.get()
 
 
 def build_base_scope(
@@ -69,6 +92,12 @@ def build_base_scope(
         "client": client,
         "headers": headers,
     }
+    # Unix-socket peer identity (pounce#334). Only set for AF_UNIX connections;
+    # never folded into scope["client"], which stays an ASGI (host, port) pair.
+    peer = connection_peer()
+    if peer is not None:
+        extensions = {**extensions} if extensions else {}
+        extensions["pounce.peer"] = dict(peer)
     if extensions:
         scope["extensions"] = extensions
     return scope
