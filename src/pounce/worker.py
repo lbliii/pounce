@@ -31,7 +31,7 @@ import weakref
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 import h11
 
@@ -889,6 +889,18 @@ def _split_request(
     return request, body, closed
 
 
+class ShutdownSignal(Protocol):
+    """A settable flag shared with the supervisor.
+
+    ``threading.Event`` in thread mode, ``multiprocessing.Event`` in process
+    mode (it must survive fork to reach the worker process).
+    """
+
+    def is_set(self) -> bool: ...
+
+    def set(self) -> None: ...
+
+
 class Worker:
     """Single-threaded async worker that serves HTTP requests.
 
@@ -903,6 +915,10 @@ class Worker:
         shutdown_event: Optional external ``threading.Event`` set by the
             supervisor to coordinate cross-thread shutdown.  When ``None``
             the worker manages its own shutdown lifecycle.
+        drain_on_shutdown: Enter draining as soon as ``shutdown_event`` is
+            set. Process workers are forked, so the supervisor cannot call
+            ``start_draining()`` on them; for them a shutdown always means a
+            full bounded drain (#316).
         max_connections: Per-worker connection limit for backpressure.
             ``0`` means no limit.
 
@@ -915,6 +931,7 @@ class Worker:
         "_config",
         "_conn_lock",
         "_connection_tasks",
+        "_drain_on_shutdown",
         "_draining",
         "_ext_shutdown",
         "_generation",
@@ -939,7 +956,8 @@ class Worker:
         *,
         worker_id: int = 0,
         generation: int = 0,
-        shutdown_event: threading.Event | None = None,
+        shutdown_event: ShutdownSignal | None = None,
+        drain_on_shutdown: bool = False,
         max_connections: int = 0,
         ssl_context: ssl.SSLContext | None = None,
         lifecycle_collector: LifecycleCollector | None = None,
@@ -952,6 +970,7 @@ class Worker:
         self._worker_id = worker_id
         self._generation = generation
         self._ext_shutdown = shutdown_event
+        self._drain_on_shutdown = drain_on_shutdown
         self._async_shutdown: asyncio.Event | None = None  # created inside event loop
         self._loop: asyncio.AbstractEventLoop | None = None  # set in _serve
         self._active_connections = 0
@@ -1324,7 +1343,7 @@ class Worker:
                 exc_info=True,
             )
 
-    async def _bridge_shutdown(self, ext_event: threading.Event) -> None:
+    async def _bridge_shutdown(self, ext_event: ShutdownSignal) -> None:
         """Poll an external ``threading.Event`` and set the async shutdown.
 
         Runs as a background task inside the worker's event loop.  Polls
@@ -1335,6 +1354,12 @@ class Worker:
         loop = asyncio.get_running_loop()
         while not ext_event.is_set():
             await asyncio.sleep(0.05)
+        if self._drain_on_shutdown:
+            # Process worker: the shared shutdown event is the supervisor's
+            # drain command. Mark draining BEFORE waking ``_serve`` so teardown
+            # takes the bounded drain-accept window (503 for new connections)
+            # and reports ``drain_reason='shutdown'`` (#316).
+            self._draining = True
         # Trigger the asyncio-side shutdown
         if self._async_shutdown is not None:
             loop.call_soon(self._async_shutdown.set)

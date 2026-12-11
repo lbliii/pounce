@@ -28,7 +28,7 @@ import ssl
 import threading
 import time
 from multiprocessing.process import BaseProcess
-from typing import Any, Final, Never, Protocol
+from typing import Any, Final, Never, Protocol, cast
 
 from pounce._errors import SupervisorError, WorkerError
 from pounce._runtime import (
@@ -286,7 +286,19 @@ class Supervisor:
             self._execution_mode = "async"
         # Subinterpreter IIC queues: one pair per worker (ctrl_queue, status_queue)
         self._iic_queues: list[tuple[Any, Any]] = []
-        self._shutdown_event = threading.Event()
+        # Process workers are forked children. A ``threading.Event`` is copied by
+        # fork, so a ``set()`` in the supervisor never reaches them and they
+        # kept serving 200s until force-killed (#316). A multiprocessing Event
+        # shares its state across the fork, so shutdown (and the drain it
+        # implies for process workers) actually arrives in every child.
+        # The multiprocessing Event exposes the same set/is_set/wait/clear API;
+        # the thread-only consumers (AsyncPool, AcceptDistributor, SyncWorker,
+        # H3Worker) never see it because they are not built in process mode.
+        self._shutdown_event: threading.Event = (
+            cast(threading.Event, self._fork_ctx.Event())
+            if self._fork_ctx is not None
+            else threading.Event()
+        )
         self._async_pool: AsyncPool | None = None
         self._async_pool_handle: threading.Thread | None = None
         self._accept_distributor_handle: threading.Thread | None = None
@@ -539,8 +551,10 @@ class Supervisor:
         """Mark async workers as draining (503 new connections) during shutdown.
 
         Thread-mode workers expose a ``Worker`` / ``SyncWorker`` instance; process
-        workers do not (``handle.worker`` is None).  Subinterpreter workers receive
-        drain commands via IIC queue.
+        workers do not (``handle.worker`` is None).  Process workers are built
+        with ``drain_on_shutdown=True`` and enter draining themselves when the
+        cross-process shutdown event is set (#316).  Subinterpreter workers
+        receive drain commands via IIC queue.
         """
         if self._mode == "subinterpreter":
             for ctrl_queue, _status_queue in self._iic_queues:
@@ -1104,6 +1118,7 @@ class Supervisor:
                 worker_id=worker_id,
                 generation=self._generation,
                 shutdown_event=self._shutdown_event,
+                drain_on_shutdown=self._mode == "process",
                 max_connections=self._per_worker_max_base
                 + (1 if worker_id < self._per_worker_max_remainder else 0),
                 ssl_context=self._ssl_context,
