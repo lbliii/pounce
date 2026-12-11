@@ -352,16 +352,20 @@ def test_process_mode_sigterm_delivers_drain_to_every_worker(tmp_path: Path) -> 
 
         # While the stream is still open, a new readiness probe gets the
         # bounded draining 503 instead of 200 or a silent drop.
+        # Short per-probe timeouts: on Linux an idle worker's listener can stay
+        # in the SO_REUSEPORT group after that worker exits (the parent still
+        # holds the fd), so a probe hashed to it waits unanswered. Fresh
+        # connections pick new source ports and reach the draining worker.
         readiness = b""
-        probe_deadline = time.monotonic() + 1.0
+        probe_deadline = time.monotonic() + 1.2
         while time.monotonic() < probe_deadline:
-            time.sleep(0.1)
+            time.sleep(0.05)
             try:
-                probe = socket.create_connection(("127.0.0.1", port), timeout=1)
+                probe = socket.create_connection(("127.0.0.1", port), timeout=0.25)
             except OSError:
                 continue
             with probe:
-                probe.settimeout(1)
+                probe.settimeout(0.25)
                 probe.sendall(
                     b"GET /readyz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
                 )
