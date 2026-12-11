@@ -407,3 +407,40 @@ def test_process_mode_sigterm_delivers_drain_to_every_worker(tmp_path: Path) -> 
         if stream is not None:
             stream.close()
         _force_kill(proc)
+
+
+def test_process_workers_exit_when_supervisor_dies() -> None:
+    """Forked workers stop and free the port if the supervisor is killed (#305)."""
+    proc, port, log_path = _start_cli_server(workers=2)
+    children: list[int] = []
+    try:
+        assert b"Hello, World!" in _wait_for_hello(port)
+        children = _wait_for_children(proc.pid, 2)
+        assert len(children) >= 2, f"workers did not fork: {children}"
+
+        # No graceful path at all: the supervisor just disappears.
+        proc.kill()
+        proc.wait(timeout=5)
+
+        deadline = time.monotonic() + 10.0
+        survivors = [pid for pid in children if _pid_alive(pid)]
+        while survivors and time.monotonic() < deadline:
+            time.sleep(0.1)
+            survivors = [pid for pid in children if _pid_alive(pid)]
+        assert survivors == [], f"workers outlived their supervisor: {survivors}"
+
+        # The port is reusable once the orphaned listeners are gone.
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", port))
+            sock.listen()
+        finally:
+            sock.close()
+    finally:
+        for pid in children:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        _force_kill(proc)
+        with contextlib.suppress(OSError):
+            os.unlink(log_path)
