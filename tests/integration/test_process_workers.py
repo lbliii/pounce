@@ -409,6 +409,7 @@ def test_process_mode_sigterm_delivers_drain_to_every_worker(tmp_path: Path) -> 
         _force_kill(proc)
 
 
+@pytest.mark.issue(305)
 def test_process_workers_exit_when_supervisor_dies() -> None:
     """Forked workers stop and free the port if the supervisor is killed (#305)."""
     proc, port, log_path = _start_cli_server(workers=2)
