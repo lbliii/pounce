@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.11.0] — 2026-12-11
+
+### Added
+
+- Report the connecting process on Unix domain sockets: `scope["extensions"]["pounce.peer"]` carries the peer's uid, gid, and pid (pid is `None` when the kernel does not report it), read once at accept with `SO_PEERCRED` on Linux and `getpeereid`/`LOCAL_PEERPID` on macOS. It is absent on TCP and on other platforms, and `scope["client"]` is unchanged. The new beta `ServerConfig.uds_allowed_uids` closes connections from other uids before the ASGI app runs and logs a warning; the default `None` keeps the socket file mode as the only check. ([#334](https://github.com/lbliii/pounce/issues/334))
+
+### Fixed
+
+- Process workers now stop on their own when the supervisor process dies without a clean shutdown (for example SIGKILL), so the listening port is released instead of being held by orphaned workers. ([#305](https://github.com/lbliii/pounce/issues/305))
+- Process workers (stock GIL CPython with more than one worker) now actually drain on SIGTERM: each forked worker runs the ``pounce.worker.draining`` hook once, answers new connections with the bounded draining 503, finishes in-flight requests within ``shutdown_timeout``, and exits on its own instead of being force-killed. ([#316](https://github.com/lbliii/pounce/issues/316))
+
+
 ## [0.10.0] — 2026-12-11
 
 ### Added
