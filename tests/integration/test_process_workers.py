@@ -277,6 +277,7 @@ def _pid_alive(pid: int) -> bool:
     return not state.startswith("Z")
 
 
+@pytest.mark.issue(316)
 def test_process_mode_sigterm_delivers_drain_to_every_worker(tmp_path: Path) -> None:
     """SIGTERM to the parent drains each forked worker with a bounded 503 (#316).
 
