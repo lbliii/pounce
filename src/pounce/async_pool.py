@@ -23,6 +23,7 @@ from pounce._headers import get_header as _get_header
 from pounce._timeouts import drain_with_timeout
 from pounce._timing import elapsed_ms, monotonic_ns
 from pounce._types import ASGIApp
+from pounce.asgi import set_connection_peer
 from pounce.asgi.bridge import SendState, create_send
 from pounce.config import ServerConfig
 from pounce.lifecycle import (
@@ -64,6 +65,7 @@ class WebSocketHandoff:
     client: tuple[str, int]
     server: tuple[str, int]
     scope: dict[str, Any]
+    peer: dict[str, int | None] | None = None
 
 
 type HandoffRequest = StreamingHandoff | WebSocketHandoff
@@ -408,6 +410,9 @@ class AsyncPool:
 
         writer = asyncio.StreamWriter(transport, protocol, reader, loop)
         client_str = f"{handoff.client[0]}:{handoff.client[1]}"
+        # This handoff runs in its own task, so the peer read at accept on the
+        # sync worker thread is rebound here for the WebSocket scope.
+        set_connection_peer(handoff.peer)
 
         try:
             await handle_websocket(
