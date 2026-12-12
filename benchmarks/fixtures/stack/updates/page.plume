@@ -1,0 +1,10 @@
+@plume 1
+title = "Updates"
+
+@data
+[items]
+type = "list[str]"
+value = ["First update", "Last update"]
+
+@layout
+<main><ul>{% for item in items %}<li>{{ item }}</li>{% end %}</ul></main>

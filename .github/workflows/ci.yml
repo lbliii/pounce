@@ -11,6 +11,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  stack-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.14t"
+      - name: Validate both stack workloads under load
+        env:
+          PYTHON_GIL: "0"
+        run: |
+          uv run --isolated --no-project --with . --with bengal-chirp==0.14.0 --with plume-pages==0.1.0 --with kida-templates==0.15.0 python -m benchmarks.stack_profile --artifact-output stack.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stack-profile
+          path: stack.json
+
   preflight:
     name: Preflight
     runs-on: ubuntu-latest
