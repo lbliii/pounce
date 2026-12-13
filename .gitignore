@@ -40,3 +40,6 @@ Thumbs.db
 # DORI (local/ephemeral)
 .dori/local/
 .dori/events/
+
+# Isolated Furatena checkout for documentation
+/.publisher/

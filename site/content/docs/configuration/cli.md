@@ -70,7 +70,7 @@ structured JSON object on stderr:
 ```
 
 The field set, types, and the `req_id` policy are a stability contract — see
-[the access-log schema](../deployment/observability.md#json-access-log-schema).
+[the access-log schema](/docs/deployment/observability/#json-access-log-schema).
 ::::
 
 ### Observability

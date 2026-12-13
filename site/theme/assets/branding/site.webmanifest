@@ -1,0 +1,12 @@
+{
+  "name": "Pounce documentation",
+  "short_name": "Pounce",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
