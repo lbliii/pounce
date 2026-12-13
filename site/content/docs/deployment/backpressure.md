@@ -15,7 +15,7 @@ category: how-to
 Pounce provides two complementary load protection mechanisms: **rate limiting** (per-client) and **request queueing** (per-worker load shedding). Use both together for comprehensive protection.
 
 ::::{warning}
-Both limits are enforced **per worker**, not per server. With `workers > 1` the real ceilings are the configured values multiplied by the worker count. See [Per-Worker Limits](#per-worker-limits-the-aggregate-is-limit--workers) below before sizing them.
+Both limits are enforced **per worker**, not per server. With `workers > 1` the real ceilings are the configured values multiplied by the worker count. See [Per-Worker Limits](#per-worker-limits-the-aggregate-is-limit-x-workers) below before sizing them.
 ::::
 
 | | Rate Limiting | Request Queueing |

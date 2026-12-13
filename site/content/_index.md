@@ -37,6 +37,17 @@ terminal. Watch for **first** followed by **last**. Repeat through your proxy
 to check buffering. [Review drain behavior](/docs/deployment/lifecycle/)
 before replacing an existing server.
 
+## Choose a protocol
+
+Pounce includes HTTP/1.1. Install the extras your application needs.
+
+| Protocol | Install |
+| --- | --- |
+| HTTP/2 | `pip install 'bengal-pounce[h2]'` |
+| WebSocket | `pip install 'bengal-pounce[ws]'` |
+| TLS | `pip install 'bengal-pounce[tls]'` |
+| HTTP/3 over QUIC | `pip install 'bengal-pounce[h3]'` |
+
 ## Continue
 
 - [Run an app](/docs/get-started/)

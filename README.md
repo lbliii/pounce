@@ -211,6 +211,8 @@ workers using `fork`. The supervisor detects the runtime through
 `sys._is_gil_enabled()`. Pounce does not currently offer a `spawn` or
 `forkserver` process-worker mode; apps must satisfy the
 [pre-fork safety contract](site/content/docs/deployment/workers.md#process-workers-gil).
+Keep pre-fork state fork-safe. Create thread pools and database connections
+in `pounce.worker.startup` after the fork, or set `workers=1`.
 Startup output and `/_pounce/info` expose the resolved model.
 
 `worker_mode="subinterpreter"` is explicit and uses isolated async workers even

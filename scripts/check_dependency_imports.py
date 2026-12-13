@@ -2,7 +2,7 @@
 
 Adapted from chirp's dependency-import gate. This repo may import its own
 private modules; those are the internal-import ratchet's job. Private modules
-or names of other first-party packages (bengal, chirp_ui, kida, milo, patitas,
+or names of other first-party packages (bengal, kida, milo, patitas,
 pounce, rosettes) fail. The deprecated ``kida.environment.exceptions`` shim
 fails too. Existing sites are listed in ``scripts/dependency_import_baseline.json``.
 A new site fails. A site that disappears fails until the baseline drops it.
@@ -21,9 +21,7 @@ from importlib.util import resolve_name
 from pathlib import Path
 from typing import NoReturn
 
-FIRST_PARTY_PACKAGES = frozenset(
-    {"bengal", "chirp_ui", "kida", "milo", "patitas", "pounce", "rosettes"}
-)
+FIRST_PARTY_PACKAGES = frozenset({"bengal", "kida", "milo", "patitas", "pounce", "rosettes"})
 DEFAULT_SOURCE = Path("src/pounce")
 DEFAULT_BASELINE = Path("scripts/dependency_import_baseline.json")
 SCHEMA = 1
