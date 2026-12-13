@@ -21,9 +21,7 @@ from importlib.util import resolve_name
 from pathlib import Path
 from typing import NoReturn
 
-FIRST_PARTY_PACKAGES = frozenset(
-    {"bengal", "kida", "milo", "patitas", "pounce", "rosettes"}
-)
+FIRST_PARTY_PACKAGES = frozenset({"bengal", "kida", "milo", "patitas", "pounce", "rosettes"})
 DEFAULT_SOURCE = Path("src/pounce")
 DEFAULT_BASELINE = Path("scripts/dependency_import_baseline.json")
 SCHEMA = 1
