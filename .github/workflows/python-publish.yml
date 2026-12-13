@@ -59,6 +59,19 @@ jobs:
         # Catch metadata-broken wheels/sdists before they reach PyPI (issue #167).
         run: python -m twine check --strict dist/*
 
+      - name: Exercise real streaming and Plume responses with the wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/stack"
+          runner="$RUNNER_TEMP/stack/bin/python"
+          "$runner" -m pip install dist/*.whl bengal-chirp==0.14.0 plume-pages==0.1.0 kida-templates==0.15.0
+          "$runner" -m pip check
+          "$runner" -m benchmarks.stack_profile --artifact-output stack.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stack-profile
+          path: stack.json
+
       - name: Upload distributions
         uses: actions/upload-artifact@v7
         with:

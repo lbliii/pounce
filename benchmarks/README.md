@@ -352,3 +352,29 @@ kill $PID
 ```bash
 python benchmarks/profile_memory.py --workers 4 --duration 30
 ```
+
+## Full-stack page delivery
+
+Run this from the checkout on Python 3.14t with the GIL disabled.
+
+```sh
+PYTHON_GIL=0 uv run --python 3.14t --isolated --no-project --with . \
+  --with bengal-chirp==0.14.0 --with plume-pages==0.1.0 --with kida-templates==0.15.0 \
+  python -m benchmarks.stack_profile --workers 2 --pages 100 --repeat 5 \
+  --artifact-output stack.json
+```
+
+Each sample opens one new HTTP/1.1 connection per page in a concurrent burst.
+The Suspense route waits 25 ms for simulated data. The client checks that the
+pending shell precedes the final fragment. The Plume route renders a typed list.
+Both run through Chirp and Kida. Timings include TCP setup and exclude server
+startup and a warm-up request. First body measures received HTTP body bytes,
+not browser paint. Burst throughput is not a sustained request rate.
+
+CI and release builds require complete, correct responses, clean process exit
+and a valid versioned artifact. To check speed on the same runner, keep a
+baseline artifact and add `--compare-baseline stack.json` with a different output
+path. Compare the same Python build and machine under similar load. The runner
+rejects mismatched settings and single samples, then applies the existing
+median throughput and p99 tolerances to both routes. Hardware-sensitive timing
+is not a publishing gate on shared CI hosts.
