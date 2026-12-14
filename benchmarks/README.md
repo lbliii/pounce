@@ -59,6 +59,19 @@ RSS sums can count shared pages multiple times. A separate phase measures
 scheduled p99 for the complete one-event response at 100 requests per second.
 Use the recovery test for first-event latency on sustained streams.
 
+For a diagnostic repeat, add `--driver-timing`. The `driver_timing` and
+`event_driver_timing` fields split the page and one-event samples into
+scheduler lateness for all intended requests, client queue time before
+dispatch and HTTP time for attempted requests (including failed attempts).
+HTTP time includes client and network work. The first dropped schedule
+records its zero-based index, the largest scheduler delay over the preceding
+queue capacity plus that schedule, and the number of HTTP calls in progress
+when the driver attempted to enqueue it. These observations help distinguish
+a late producer from busy clients. They cannot establish server fault.
+Percentiles of separate phases do not add up to the end-to-end percentile.
+The extra timestamps and storage are opt-in and add measurement overhead.
+The original schedule, drop counts and failure exit remain in effect.
+
 Compare medians and ranges by worker count and mode. Discard samples with
 errors, missing telemetry or worker turnover. The driver exits nonzero on
 these conditions. Fixed-rate loopback data describes the chosen load only.

@@ -285,7 +285,11 @@ dev = [
 # Testing
 test = { cmd = "pytest", help = "Run full test suite" }
 test-fast = { cmd = "pytest tests/ -x -q --timeout=10", help = "Fast feedback loop" }
-test-cov = { cmd = "pytest tests/ --cov=pounce --cov-report=term-missing", help = "Run tests with coverage" }
+# Start coverage before pytest loads the pounce.testing entry point.
+test-cov = { sequence = [
+    { cmd = "python -m coverage run -m pytest tests/" },
+    { cmd = "python -m coverage report -m" },
+], help = "Run tests with branch coverage, including plugin startup" }
 bench = { cmd = "pytest benchmarks/ -m benchmark --benchmark-only", help = "Run benchmarks" }
 examples = { cmd = "pytest tests/integration/test_examples.py -v", help = "Smoke-test examples" }
 

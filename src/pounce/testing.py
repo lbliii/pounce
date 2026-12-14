@@ -244,12 +244,15 @@ class RoundRobinTestProxy:
         self._started.set()
         await self._stop_event.wait()
         server.close()
-        await server.wait_closed()
+        # wait_closed also waits for accepted connections. Release them first,
+        # including clients whose handler has not yet registered its task.
+        server.close_clients()
         tasks = [task for task in self._client_tasks if not task.done()]
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        await server.wait_closed()
 
     def _run_proxy(self) -> None:
         try:

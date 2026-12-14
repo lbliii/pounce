@@ -3,6 +3,7 @@ Tests for Sentry error tracking integration.
 
 """
 
+import sys
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -26,18 +27,16 @@ from pounce.config import ServerConfig
 class TestSentryAvailability:
     """Tests for Sentry availability check."""
 
-    def test_is_sentry_available_when_installed(self):
+    def test_is_sentry_available_when_installed(self, monkeypatch: pytest.MonkeyPatch):
         """Test that is_sentry_available returns True when installed."""
-        with patch.dict("sys.modules", {"sentry_sdk": Mock()}):
-            assert is_sentry_available() is True
+        monkeypatch.setitem(sys.modules, "sentry_sdk", Mock())
+        assert is_sentry_available() is True
 
-    def test_is_sentry_available_when_not_installed(self):
+    def test_is_sentry_available_when_not_installed(self, monkeypatch: pytest.MonkeyPatch):
         """Test that is_sentry_available returns False when not installed."""
-        with (
-            patch.dict("sys.modules", {"sentry_sdk": None}),
-            patch("builtins.__import__", side_effect=ImportError),
-        ):
-            assert is_sentry_available() is False
+        # Block only the SDK. Coverage and worker threads still need their own imports.
+        monkeypatch.setitem(sys.modules, "sentry_sdk", None)
+        assert is_sentry_available() is False
 
 
 class TestSentryConfiguration:
