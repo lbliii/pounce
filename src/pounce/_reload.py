@@ -4,13 +4,15 @@ File watcher for development mode (``--reload``).
 Polls the application's source directory for changes and signals the
 supervisor to restart workers when modifications are detected.
 
-Uses stdlib ``pathlib`` + polling. Ignores ``__pycache__``, ``.git``,
+Uses stdlib ``os.scandir`` + polling. Ignores ``__pycache__``, ``.git``,
 ``node_modules``, and common virtual environment directories.
 
 """
 
 import contextlib
 import logging
+import os
+import stat
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -90,13 +92,23 @@ def _snapshot(
 
     """
     snapshot: dict[str, float] = {}
-    for directory in directories:
-        if not directory.is_dir():
-            continue
-        for path in directory.rglob("*"):
-            if path.is_file() and _should_watch(path, extensions):
-                with contextlib.suppress(OSError):
-                    snapshot[str(path)] = path.stat().st_mtime
+    # Prune before descending. Keep the stack local to this scan and close
+    # each iterator before opening a child, even in a deeply nested tree.
+    pending = [str(root) for root in directories if _EXCLUDE_DIRS.isdisjoint(root.parts)]
+    while pending:
+        # A directory can vanish during a save.
+        with contextlib.suppress(OSError), os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.name in _EXCLUDE_DIRS:
+                    continue
+                with contextlib.suppress(OSError):  # Broken link or concurrent rename.
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+                    elif Path(entry.name).suffix in extensions:
+                        info = entry.stat()
+                        if stat.S_ISREG(info.st_mode):
+                            key = entry.path.removeprefix(os.curdir + os.sep)
+                            snapshot[key] = info.st_mtime
     return snapshot
 
 
