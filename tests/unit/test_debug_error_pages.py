@@ -225,7 +225,7 @@ class TestCreateDebugErrorResponse:
     def test_create_debug_error_response(self):
         """Test creating a debug error response."""
         try:
-            raise ValueError("Test error")
+            raise ValueError("échec — 失敗")
         except ValueError:
             exc_type, exc_value, exc_tb = sys.exc_info()
             status, headers, body = create_debug_error_response(
@@ -239,7 +239,8 @@ class TestCreateDebugErrorResponse:
         assert status == 500
         assert any(name == b"content-type" for name, _ in headers)
         assert b"text/html" in dict(headers)[b"content-type"]
-        assert len(body) > 0
+        assert int(dict(headers)[b"content-length"]) == len(body)
+        assert "échec — 失敗" in body.decode("utf-8")
         assert b"ValueError" in body
 
 

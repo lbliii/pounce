@@ -450,12 +450,13 @@ def create_debug_error_response(
         request_headers=request_headers,
     )
 
+    body = html_content.encode("utf-8")
     headers = [
         (b"content-type", b"text/html; charset=utf-8"),
-        (b"content-length", str(len(html_content)).encode("ascii")),
+        (b"content-length", str(len(body)).encode("ascii")),
     ]
 
-    return (500, headers, html_content.encode("utf-8"))
+    return (500, headers, body)
 
 
 def create_production_error_response() -> tuple[int, list[tuple[bytes, bytes]], bytes]:
