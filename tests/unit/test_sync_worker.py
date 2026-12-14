@@ -751,6 +751,24 @@ class TestSyncWorkerHandoffs:
         assert b"501" in response
         assert b"WebSocket" in response
 
+    def test_event_source_handoff_precedes_application_dispatch(self) -> None:
+        sock = MockSocket(_build_http_request(headers={"Accept": "text/event-stream"}))
+        pool = MagicMock()
+        paths = []
+
+        async def subscribe(scope: Scope, receive: Receive, send: Send) -> None:
+            paths.append(scope["path"])
+            await _streaming_asgi_app(scope, receive, send)
+
+        worker = _make_worker(app=subscribe, async_pool=pool)
+        with asyncio.Runner() as runner:
+            worker._handle_connection(sock, ("127.0.0.1", 54321), runner)
+        assert not paths
+        pool.accept_handoff.assert_called_once()
+        handoff = pool.accept_handoff.call_args.args[0]
+        assert isinstance(handoff, StreamingHandoff)
+        assert "pounce.inline_sync" not in handoff.scope["extensions"]
+
     def test_streaming_needs_async_handoff_with_pool(self) -> None:
         """NeedsAsyncError from call_asgi_sync hands off to async pool."""
         request_bytes = _build_http_request()
@@ -1234,33 +1252,29 @@ class TestQueueBasedWorker:
     def test_run_from_queue_handles_connection(self) -> None:
         """Worker processes connections from queue until shutdown."""
         request_bytes = _build_http_request(headers={"Connection": "close"})
-        mock_sock = MockSocket(request_bytes)
         conn_queue: queue.Queue[tuple[socket.socket, object]] = queue.Queue()
-        conn_queue.put((mock_sock, ("127.0.0.1", 54321)))  # type: ignore[arg-type]
         shutdown = threading.Event()
-
         worker = _make_worker(shutdown_event=shutdown, config=_make_config())
         worker._conn_queue = conn_queue
 
-        # Run in a thread, shut down after a moment
-        def run_and_stop() -> None:
-            import time
+        def serve() -> None:
+            with asyncio.Runner() as runner:
+                worker._run_from_queue(0.05, runner)
 
-            time.sleep(0.1)
-            shutdown.set()
-
-        stopper = threading.Thread(target=run_and_stop, daemon=True)
-        stopper.start()
-
-        runner = asyncio.Runner()
-        try:
-            worker._run_from_queue(0.05, runner)
-        finally:
-            runner.close()
-        stopper.join(timeout=2)
-
-        response = bytes(mock_sock.sent_data)
-        assert b"HTTP/1.1 200" in response
+        client, server = socket.socketpair()
+        with client, server:
+            client.settimeout(2)
+            conn_queue.put((server, ("127.0.0.1", 54321)))
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            try:
+                client.sendall(request_bytes)
+                with client.makefile("rb") as response:
+                    assert response.readline().startswith(b"HTTP/1.1 200")
+            finally:
+                shutdown.set()
+                thread.join(timeout=2)
+            assert not thread.is_alive()
 
 
 # ---------------------------------------------------------------------------

@@ -8,9 +8,9 @@ event and inter-event latency plus peak RSS / CPU% over time as an
 artifact-schema-compatible JSON (``benchmarks/artifact-schema.json``).
 
 This is the missing "sustained-streaming/SSE-under-backpressure artifact via
-the real CLI" evidence. The existing ``benchmarks/test_sse_stress.py`` spawns a
-``Worker`` directly and only asserts an RSS ceiling; ``chirp_events`` in
-``run_benchmark.py`` only captures the first SSE event.
+the real CLI" evidence. The ``benchmarks/test_sse_stress.py`` harness runs two
+workers directly and checks tick order, stream lifetime and peak RSS.
+The ``chirp_events`` workload in ``run_benchmark.py`` captures the first SSE event.
 
 Usage:
     python benchmarks/streaming_profile.py --streams 100 --duration 10

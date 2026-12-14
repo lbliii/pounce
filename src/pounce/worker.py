@@ -54,6 +54,7 @@ from pounce._timeouts import drain_with_timeout
 from pounce._timing import ServerTiming, elapsed_ms, monotonic_ns
 from pounce._types import ASGIApp, Receive, Send
 from pounce._ws_handler import handle_websocket
+from pounce.accept_distributor import CAPACITY_RESPONSE
 from pounce.asgi import set_connection_peer
 from pounce.asgi.bridge import (
     SendState,
@@ -62,6 +63,7 @@ from pounce.asgi.bridge import (
     create_send,
 )
 from pounce.config import ServerConfig
+from pounce.executor import RequestExecutor
 from pounce.lifecycle import (
     ClientDisconnected,
     ConnectionCompleted,
@@ -84,6 +86,7 @@ from pounce.protocols._base import (
     RequestReceived,
 )
 from pounce.protocols.h1 import H1Protocol
+from pounce.transport import close_writer
 
 _DRAIN_HOOK_TIMEOUT = 1.0
 
@@ -392,8 +395,14 @@ class _H1ReadOwner:
         """Serve keep-alive cycles until the connection should close."""
         while True:
             self._set_phase(_H1CyclePhase.REQUEST_HEAD)
-            pulled = await self._next_request()
-            if pulled is None:
+            if self._worker._draining:
+                break
+            self._worker._idle_writers[self._conn_id] = self._writer
+            try:
+                pulled = await self._next_request()
+            finally:
+                del self._worker._idle_writers[self._conn_id]
+            if pulled is None or self._worker._draining:
                 break
             request, body = pulled
             self._request_count += 1
@@ -551,7 +560,13 @@ class _H1ReadOwner:
         else:
             app_task = asyncio.create_task(invoke())
             self._set_phase(_H1CyclePhase.BODY_STREAMING)
-            await self._pump_body(app_task, initial_body)
+            try:
+                await self._pump_body(app_task, initial_body)
+            except BaseException:
+                # A partial upload can still own an app coroutine when the
+                # connection is aborted. Reap it before worker resources close.
+                await _cancel_task(app_task)
+                raise
             if not self._timed_out:
                 # Awaiting a task we cancelled ourselves raises CancelledError
                 # on this task. That is the app stopping, not this connection
@@ -755,8 +770,9 @@ class _H1ReadOwner:
         put_task: asyncio.Task[None] = asyncio.create_task(
             self._queue.put(BodyReceived(data=b"", more=False))
         )
-        await asyncio.wait({put_task, app_task}, return_when=asyncio.FIRST_COMPLETED)
-        if not put_task.done():
+        try:
+            await asyncio.wait({put_task, app_task}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
             await _cancel_task(put_task)
         self._body_done = True
 
@@ -935,6 +951,7 @@ class Worker:
         "_draining",
         "_ext_shutdown",
         "_generation",
+        "_idle_writers",
         "_lifecycle",
         "_lifespan_state",
         "_logger",
@@ -942,9 +959,11 @@ class Worker:
         "_max_connections",
         "_otel_span_manager",
         "_profile",
+        "_replacement_gate",
         "_sock",
         "_ssl_context",
         "_startup_status_queue",
+        "_supervisor_pid",
         "_worker_id",
     )
 
@@ -971,18 +990,25 @@ class Worker:
         self._generation = generation
         self._ext_shutdown = shutdown_event
         self._drain_on_shutdown = drain_on_shutdown
+        # Capture before fork. The supervisor can die during a slow startup
+        # hook, before the child starts polling its parent.
+        self._supervisor_pid = os.getpid() if drain_on_shutdown else None
+        self._replacement_gate: threading.Event | None = None
         self._async_shutdown: asyncio.Event | None = None  # created inside event loop
         self._loop: asyncio.AbstractEventLoop | None = None  # set in _serve
         self._active_connections = 0
         # asyncio.Server tracks clients weakly. Retain each accepted handler
         # task until its writer has detached so loop teardown never owns it.
+        self._idle_writers: dict[int, asyncio.StreamWriter] = {}
         self._connection_tasks: set[asyncio.Task[None]] = set()
         self._conn_lock = threading.Lock()
         self._max_connections = max_connections
         self._ssl_context = ssl_context
         self._startup_status_queue = startup_status_queue
         self._logger = logging.getLogger(f"pounce.worker.{worker_id}")
-        self._lifecycle: LifecycleCollector = lifecycle_collector or NoopCollector()
+        self._lifecycle: LifecycleCollector = (
+            lifecycle_collector if lifecycle_collector is not None else NoopCollector()
+        )
         self._lifespan_state: dict[str, Any] = {}  # Populated after lifespan startup
         self._draining = False  # Set to True during graceful reload
 
@@ -1008,6 +1034,17 @@ class Worker:
         """
         self._lifespan_state = state
 
+    def prepare_replacement(self, status_queue: Any, gate: threading.Event) -> None:
+        """Hold the replacement listener until all peers have initialized."""
+        self._replacement_gate = gate
+        self._startup_status_queue = status_queue
+
+    def close_idle_connections(self) -> None:
+        """Only the worker loop owns this set. Leave dispatched requests alone."""
+        self._draining = True
+        for writer in self._idle_writers.values():
+            writer.close()
+
     def start_draining(self) -> None:
         """Mark this worker as draining.
 
@@ -1025,9 +1062,14 @@ class Worker:
         deferred until the worker is idle or the window elapses.
         """
         self._draining = True
-        if self._loop and not self._loop.is_closed() and self._async_shutdown is not None:
-            # Begin the shutdown/drain sequence in the worker's own loop.
-            self._loop.call_soon_threadsafe(self._async_shutdown.set)
+        loop = self._loop
+        if loop is not None and self._async_shutdown is not None:
+            try:
+                loop.call_soon_threadsafe(self._async_shutdown.set)
+            except RuntimeError:
+                # A failed replacement may close its loop during rollback.
+                if not loop.is_closed():
+                    raise
 
     def _active_connection_count(self) -> int:
         """Return the active connection count under its free-threading lock."""
@@ -1066,7 +1108,11 @@ class Worker:
     def run(self) -> None:
         """Start the worker's event loop (blocking)."""
         maybe_pin_worker(self._worker_id, self._config)
-        asyncio.run(self._serve())
+        try:
+            asyncio.run(self._serve())
+        finally:
+            # Also release the duplicated listener on pre-listen failures.
+            self._sock.close()
 
     async def _serve(self) -> None:
         """Accept connections until shutdown is signaled."""
@@ -1079,7 +1125,7 @@ class Worker:
         pool_size = self._config.executor_threads_per_worker
         if pool_size == 0:
             pool_size = min(32, (os.cpu_count() or 1) + 4)
-        executor = ThreadPoolExecutor(
+        executor = RequestExecutor(
             max_workers=pool_size,
             thread_name_prefix=f"pounce-exec-{self._worker_id}",
         )
@@ -1110,13 +1156,13 @@ class Worker:
             )
             self._logger.error(
                 "Worker %d refusing to serve: pounce.worker.startup hook failed and "
-                "worker_startup_failure='shutdown' — signalling server shutdown",
+                "worker_startup_failure='shutdown'",
                 self._worker_id,
             )
             # Never start accepting connections.  Tell the supervisor (and
             # peer workers, via the shared event) to stop so the process
             # exits instead of serving with uninitialised worker state.
-            if self._ext_shutdown is not None:
+            if self._ext_shutdown is not None and self._replacement_gate is None:
                 self._ext_shutdown.set()
             self._async_shutdown.set()
             # Tear down the per-worker executor we created above (the normal
@@ -1129,9 +1175,31 @@ class Worker:
             executor.shutdown(wait=False, cancel_futures=True)
             return
 
-        server = await self._listen()
+        try:
+            server = await self.listen_after_startup()
+        except BaseException:
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
         _make_asyncio_server_wakeup_idempotent(server)
-        self._report_startup_status("serving")
+        if self._replacement_gate is not None:
+            self._report_startup_status("prepared")
+            while not self._replacement_gate.is_set():
+                await asyncio.sleep(0.01)
+            # The supervisor drains failed replacements before opening the
+            # gate. Never let a failed generation accept even one request.
+            if self._draining:
+                self._async_shutdown.set()
+            else:
+                try:
+                    await server.start_serving()
+                except Exception:
+                    server.close()
+                    self._report_startup_status("error", "listener start failed")
+                    await self.finish_shutdown(self._loop.time() + self._config.shutdown_timeout)
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    raise
+        if not self._draining:
+            self._report_startup_status("serving")
 
         self._logger.debug("Worker %d started, accepting connections", self._worker_id)
 
@@ -1171,14 +1239,25 @@ class Worker:
             # old worker must stop accepting immediately (close below) and merely
             # finish its existing connections; it must not 503 traffic the new
             # generation is meant to serve.
-            timeout = self._config.shutdown_timeout
-            drain_deadline = asyncio.get_running_loop().time() + timeout
             full_shutdown = self._ext_shutdown is not None and self._ext_shutdown.is_set()
-            drain_reason = "shutdown" if full_shutdown or not self._draining else "reload"
+            drain_reason = (
+                "shutdown"
+                if self._drain_on_shutdown or full_shutdown or not self._draining
+                else "reload"
+            )
+            timeout = self._config.shutdown_timeout
+            if drain_reason == "reload":
+                timeout = min(timeout, self._config.reload_timeout)
+                # The replacement already owns the listener. A slow drain
+                # hook must not race it for accepts on this duplicated fd.
+                server.close()
+            drain_deadline = self._loop.time() + timeout
+            self.close_idle_connections()
             await self._run_worker_draining_hook(drain_reason, timeout)
             remaining = max(0.0, drain_deadline - asyncio.get_running_loop().time())
             if full_shutdown and self._draining:
                 await self._await_drain_idle(remaining)
+                remaining = max(0.0, drain_deadline - asyncio.get_running_loop().time())
 
             # Guard against shared-fd sockets: on macOS all workers share
             # the same socket fd.  When the first worker closes the asyncio
@@ -1204,42 +1283,10 @@ class Worker:
                     )
                     # Force-close lingering transports so the worker can exit
                     server.abort_clients()
-                    with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(server.wait_closed(), timeout=2.0)
             except (ValueError, OSError):  # fmt: skip
                 pass  # fd already closed by another worker sharing the socket
 
-            # ``wait_closed`` proves transport detach. Cancel only application
-            # cleanup still running after that point, then retain the tasks
-            # through cancellation so asyncio.run() has nothing left to reap.
-            connection_tasks = tuple(self._connection_tasks)
-            for task in connection_tasks:
-                if not task.done():
-                    task.cancel()
-            if connection_tasks:
-                await asyncio.gather(*connection_tasks, return_exceptions=True)
-
-            # Per-worker shutdown hook — runs on this worker's event loop
-            # for proper async resource cleanup.  Errors are logged but
-            # do not prevent worker exit.
-            try:
-                await asyncio.wait_for(
-                    self._app(
-                        {
-                            "type": "pounce.worker.shutdown",
-                            "worker_id": self._worker_id,
-                            "generation": self._generation,
-                        },
-                        _worker_lifecycle_receive,
-                        _worker_lifecycle_send,
-                    ),
-                    timeout=10.0,
-                )
-            except Exception:
-                self._logger.warning(
-                    "Worker shutdown hook raised — if this is unexpected, check your app",
-                    exc_info=True,
-                )
+            await self.finish_shutdown(drain_deadline)
 
             # Run executor shutdown on a dedicated pool — ``asyncio.to_thread`` /
             # ``run_in_executor(None, ...)`` would use this worker's default executor
@@ -1252,7 +1299,7 @@ class Worker:
             try:
                 await asyncio.wait_for(
                     loop.run_in_executor(shutdown_helper, _shutdown_sync),
-                    timeout=self._config.shutdown_timeout,
+                    timeout=max(0.0, drain_deadline - loop.time()),
                 )
             except TimeoutError:
                 self._logger.warning(
@@ -1273,6 +1320,49 @@ class Worker:
                 flush_otel()
 
             self._logger.debug("Worker %d stopped", self._worker_id)
+
+    async def listen_after_startup(self) -> asyncio.Server:
+        """Unwind loop-local resources if opening a listener fails after startup."""
+        try:
+            return await self._listen()
+        except BaseException:
+            self._report_startup_status("error", "listener setup failed")
+            await self.finish_shutdown(
+                asyncio.get_running_loop().time() + self._config.shutdown_timeout
+            )
+            raise
+
+    async def finish_shutdown(self, deadline: float) -> None:
+        """Reap handlers before releasing their worker-local resources."""
+        # Transport detach does not imply completion of application cleanup.
+        tasks = tuple(self._connection_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            # A cancelled handler may await its own asynchronous finalizer.
+            # Interrupt that wait at the same deadline, then reap the tasks.
+            remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+            _, pending = await asyncio.wait(tasks, timeout=remaining)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        # timeout_at allows synchronous cleanup even if draining exhausted
+        # the budget. Never grant a second shutdown timeout to the hook.
+        try:
+            async with asyncio.timeout_at(deadline):
+                await self._app(
+                    {
+                        "type": "pounce.worker.shutdown",
+                        "worker_id": self._worker_id,
+                        "generation": self._generation,
+                    },
+                    _worker_lifecycle_receive,
+                    _worker_lifecycle_send,
+                )
+        except TimeoutError:
+            self._logger.warning("Worker shutdown exceeded the remaining drain budget")
+        except Exception:
+            self._logger.warning("Worker shutdown hook raised — check your app", exc_info=True)
 
     def _report_startup_status(self, status: str, detail: str | None = None) -> None:
         """Report initial startup state to the owning supervisor."""
@@ -1355,7 +1445,7 @@ class Worker:
         # A forked process worker must not outlive its supervisor: if the
         # supervisor dies without a clean shutdown (SIGKILL, crash, OOM) the
         # child is re-parented and would keep the listener bound forever (#305).
-        supervisor_pid = os.getppid() if self._drain_on_shutdown else None
+        supervisor_pid = self._supervisor_pid
         while not ext_event.is_set():
             await asyncio.sleep(0.05)
             if supervisor_pid is not None and os.getppid() != supervisor_pid:
@@ -1406,6 +1496,7 @@ class Worker:
             connection_protocol,
             sock=self._sock,
             ssl=self._ssl_context,
+            start_serving=self._replacement_gate is None,
         )
 
     def _start_connection(
@@ -1437,9 +1528,9 @@ class Worker:
         except Exception:
             self._logger.exception("Unhandled error before connection cleanup")
         finally:
-            writer.close()
-            with contextlib.suppress(OSError, ConnectionError, RequestTimeoutError):
-                await writer.wait_closed()
+            # A closing writer can still own a transport. Always wait for
+            # detachment, including when dispatch exited before admission.
+            await close_writer(writer, self._config.write_timeout)
 
     # ------------------------------------------------------------------
     # Connection dispatch
@@ -1482,9 +1573,7 @@ class Worker:
         if raw_sock is not None and raw_sock.family == socket.AF_UNIX:
             admitted, peer = admit_unix_peer(raw_sock, self._config)
             if not admitted:
-                writer.close()
-                with contextlib.suppress(OSError, ConnectionError):
-                    await writer.wait_closed()
+                await close_writer(writer, self._config.write_timeout)
                 return
             set_connection_peer(peer.as_scope() if peer is not None else None)
 
@@ -1497,22 +1586,12 @@ class Worker:
             )
         if at_capacity:
             try:
-                writer.write(
-                    b"HTTP/1.1 503 Service Unavailable\r\n"
-                    b"Retry-After: 5\r\n"
-                    b"Content-Length: 19\r\n"
-                    b"Content-Type: text/plain\r\n"
-                    b"Connection: close\r\n"
-                    b"\r\n"
-                    b"Service Unavailable"
-                )
+                writer.write(CAPACITY_RESPONSE)
                 await drain_with_timeout(writer, self._config.write_timeout)
             except (OSError, ConnectionError, RequestTimeoutError):  # fmt: skip
                 pass
             finally:
-                writer.close()
-                with contextlib.suppress(OSError, ConnectionError, RequestTimeoutError):
-                    await writer.wait_closed()
+                await close_writer(writer, self._config.write_timeout)
             return
 
         # Disable Nagle's algorithm for low-latency request-response
@@ -1594,10 +1673,7 @@ class Worker:
                         )
                     )
                     try:
-                        writer.close()
-                        await writer.wait_closed()
-                    except (OSError, ConnectionError):  # fmt: skip
-                        pass
+                        await close_writer(writer, self._config.write_timeout)
                     finally:
                         # Idle means the transport has detached, not merely
                         # that application work has returned.
@@ -1664,10 +1740,7 @@ class Worker:
                 )
             )
             try:
-                writer.close()
-                await writer.wait_closed()
-            except (OSError, ConnectionError):  # fmt: skip
-                pass
+                await close_writer(writer, self._config.write_timeout)
             finally:
                 # Keep the handler active through transport detach so worker
                 # drain cannot return while asyncio still owns the socket.
@@ -1699,16 +1772,17 @@ class Worker:
         """Process a single HTTP request through the ASGI pipeline."""
         request_start = monotonic_ns()
 
-        self._lifecycle.record(
-            RequestStarted(
-                connection_id=connection_id,
-                worker_id=self._worker_id,
-                method=request.method.decode("ascii", errors="replace"),
-                path=request.target.decode("ascii", errors="replace"),
-                http_version=request.http_version,
-                timestamp_ns=request_start,
+        if type(self._lifecycle) is not NoopCollector:
+            self._lifecycle.record(
+                RequestStarted(
+                    connection_id=connection_id,
+                    worker_id=self._worker_id,
+                    method=request.method.decode("ascii", errors="replace"),
+                    path=request.target.decode("ascii", errors="replace"),
+                    http_version=request.http_version,
+                    timestamp_ns=request_start,
+                )
             )
-        )
 
         # Build ASGI scope and extract request ID
         scope, request_id = prepare_request(
@@ -1806,7 +1880,16 @@ class Worker:
         # already ended is queued here so the first receive() returns it.
         # A queue from the read owner means the body is still arriving.
         streaming_body = body_queue is not None
-        if body_queue is None and initial_body:
+        if (
+            body_queue is None
+            and initial_body
+            and len(initial_body) == 1
+            and not initial_body[0].data
+            and not initial_body[0].more
+        ):
+            # h11 also emits an EndOfMessage for a bodyless request.
+            body_queue = None
+        elif body_queue is None and initial_body:
             body_queue = asyncio.Queue()
             for body_event in initial_body:
                 await body_queue.put(body_event)
@@ -1970,39 +2053,46 @@ class Worker:
             send_state.status = status
 
         # Record response lifecycle event
-        self._lifecycle.record(
-            ResponseCompleted(
-                connection_id=connection_id,
-                worker_id=self._worker_id,
-                status=send_state.status,
-                bytes_sent=send_state.bytes_sent,
-                duration_ms=elapsed_ms(request_start),
-                timestamp_ns=lifecycle_ns(),
-                method=scope.get("method", "unknown"),
-                streaming=send_state.streaming,
+        if type(self._lifecycle) is not NoopCollector:
+            self._lifecycle.record(
+                ResponseCompleted(
+                    connection_id=connection_id,
+                    worker_id=self._worker_id,
+                    status=send_state.status,
+                    bytes_sent=send_state.bytes_sent,
+                    duration_ms=elapsed_ms(request_start),
+                    timestamp_ns=lifecycle_ns(),
+                    method=scope.get("method", "unknown"),
+                    streaming=send_state.streaming,
+                )
             )
-        )
 
         # Flush the writer
         drain_start = monotonic_ns() if profile_ctx is not None else 0
-        with contextlib.suppress(ConnectionError, OSError, RequestTimeoutError):
-            await drain_with_timeout(writer, self._config.write_timeout)
+        if (
+            writer.transport is None
+            or writer.transport.get_write_buffer_size()
+            or writer.is_closing()
+        ):
+            with contextlib.suppress(ConnectionError, OSError, RequestTimeoutError):
+                await drain_with_timeout(writer, self._config.write_timeout)
         if profile_ctx is not None:
             profile_ctx.drain_ms = elapsed_ms(drain_start)
 
         # Access log
-        log_request(
-            self._config,
-            request.method.decode("ascii", errors="replace"),
-            request.target.decode("ascii", errors="replace"),
-            send_state.status,
-            send_state.bytes_sent,
-            elapsed_ms(request_start),
-            client_str,
-            http_version=scope.get("http_version", "1.1"),
-            request_id=request_id,
-            worker_id=self._worker_id,
-        )
+        if self._config.access_log:
+            log_request(
+                self._config,
+                request.method.decode("ascii", errors="replace"),
+                request.target.decode("ascii", errors="replace"),
+                send_state.status,
+                send_state.bytes_sent,
+                elapsed_ms(request_start),
+                client_str,
+                http_version=scope.get("http_version", "1.1"),
+                request_id=request_id,
+                worker_id=self._worker_id,
+            )
 
     async def _run_app_with_error_handling(
         self,
@@ -2097,16 +2187,20 @@ class Worker:
                         await _cancel_task(waiter)
             disconnect.set()
 
-        app_task = asyncio.create_task(
-            self._run_app_with_error_handling(
-                scope,
-                receive,
-                send,
-                send_state,
-                writer,
-                proto,
-            )
-        )
+        # A complete request and a small response can finish without ever
+        # suspending. Keep Task context isolation, but create a disconnect
+        # watcher only if the app actually yields to the event loop.
+        coro = self._run_app_with_error_handling(scope, receive, send, send_state, writer, proto)
+        loop = asyncio.get_running_loop()
+        if body_consumed is None and loop.get_task_factory() is None:
+            app_task = asyncio.Task(coro, loop=loop, eager_start=True)
+            if app_task.done():
+                disconnect.set()
+                if not app_task.cancelled():
+                    app_task.result()
+                return
+        else:
+            app_task = asyncio.create_task(coro)
         monitor_task = asyncio.create_task(watch_peer_disconnect())
 
         try:

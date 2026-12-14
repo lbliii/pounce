@@ -168,7 +168,7 @@ def build_scope(
 
     # Inject lifespan state (ASGI 3.0 spec)
     if state is not None:
-        scope["state"] = state
+        scope["state"] = state.copy()
 
     return scope
 

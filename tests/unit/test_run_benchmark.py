@@ -827,3 +827,67 @@ def test_build_profile_artifact_is_gate_comparable() -> None:
         load_tool_version="driver",
     )
     assert compare_artifact(baseline, candidate).regressed is True
+
+
+@pytest.mark.parametrize("separator", ["%", "% in", "%% in"])
+def test_hey_percentiles_and_status_counts(separator: str) -> None:
+    result = runner._parse_hey_output(f"""
+Summary:
+  Average: 0.0040 secs
+  Requests/sec: 120.0
+Response time histogram:
+  0.003 [200] |■■
+Latency distribution:
+  50{separator} 0.0021 secs
+  99{separator} 0.0049 secs
+Status code distribution:
+  [200] 115 responses
+  [503] 5 responses
+Error distribution:
+  [3] Get "http://localhost": timeout
+""")
+    assert result["p50_latency_ms"] == pytest.approx(2.1)
+    assert result["p99_latency_ms"] == pytest.approx(4.9)
+    assert result["total_requests"] == 120
+    assert result["errors"] == 8
+
+
+def test_hey_post_sends_payload_before_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    def capture(command, **kwargs):
+        assert command[-3:] == ["-d", "xxxx", "http://localhost/"]
+        return runner.subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", capture)
+    runner._run_hey(
+        "http://localhost/", duration=1, threads=1, connections=1, method="POST", body_size="4"
+    )
+
+
+def test_printed_ratios_pair_only_corresponding_samples(capsys: pytest.CaptureFixture[str]) -> None:
+    samples = [
+        runner.BenchmarkResult(
+            server=server,
+            workload="chirp",
+            workers=1,
+            duration_s=2,
+            threads=1,
+            connections=4,
+            req_per_sec=rate,
+            avg_latency_ms=1,
+            p50_latency_ms=1,
+            p99_latency_ms=2,
+            p999_latency_ms=3,
+            transfer_per_sec="1MB",
+            total_requests=200,
+            errors=0,
+            sample_index=index,
+        )
+        for index in (1, 2)
+        for server, rate in (("pounce", 100 * index), ("uvicorn", 200 * index))
+    ]
+    runner.print_markdown_table(samples)
+    ratios = [
+        line for line in capsys.readouterr().out.splitlines() if line.startswith("- pounce /")
+    ]
+    assert len(ratios) == 2
+    assert all("0.50x" in line for line in ratios)

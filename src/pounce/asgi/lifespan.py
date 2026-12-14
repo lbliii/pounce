@@ -12,7 +12,7 @@ exception or silently return for non-HTTP scopes.
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from typing import Any
 
@@ -27,6 +27,8 @@ logger = logging.getLogger("pounce.lifespan")
 async def run_lifespan(
     app: ASGIApp,
     config: ServerConfig,
+    *,
+    shutdown_deadline: Callable[[], float | None] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Run the ASGI lifespan protocol as an async context manager.
 
@@ -38,18 +40,19 @@ async def run_lifespan(
     silently during startup), the lifespan is treated as a no-op.
 
     The lifespan scope includes a "state" dict that the app can populate
-    during startup. This same dict is returned to the caller and should
-    be injected into all request scopes as scope["state"] (ASGI 3.0 spec).
+    during startup. The caller receives this dict. Each request gets a shallow
+    copy so that top-level keys are local and nested resources stay shared.
 
     Args:
         app: The ASGI application.
         config: Server configuration.
+        shutdown_deadline: Absolute loop deadline shared with worker drain.
 
     Yields:
-        dict[str, Any] — The lifespan state dict to be shared with requests.
+        dict[str, Any] — The startup namespace copied into each request scope.
 
     Raises:
-        LifespanError: If the app sends lifespan.startup.failed.
+        LifespanError: On startup failure or timeout.
 
     """
     startup_complete = asyncio.Event()
@@ -78,7 +81,7 @@ async def run_lifespan(
             shutdown_complete.set()
 
     # Create state dict that app can populate during startup
-    # This will be shared across all requests (ASGI 3.0 spec)
+    # Request scope builders shallow-copy this namespace.
     state: dict[str, Any] = {}
 
     scope: dict[str, Any] = {
@@ -109,29 +112,21 @@ async def run_lifespan(
             app_finished.set()
 
     task = asyncio.create_task(_run_app())
+    started = False
 
     try:
         # Send startup event
         await receive_queue.put({"type": "lifespan.startup"})
 
         # Wait for startup response with timeout
-        startup_timed_out = False
         try:
-            await asyncio.wait_for(
-                startup_complete.wait(),
-                timeout=config.startup_timeout,
-            )
+            await asyncio.wait_for(startup_complete.wait(), timeout=config.startup_timeout)
         except TimeoutError:
-            startup_timed_out = True
-            logger.warning(
-                "Lifespan startup timed out after %.1fs",
-                config.startup_timeout,
+            startup_failed = True
+            failure_message = (
+                f"Lifespan startup timed out after {config.startup_timeout:.1f}s. "
+                "Complete application startup within the configured timeout."
             )
-            if not task.done():
-                task.cancel()
-                with suppress(asyncio.CancelledError, TimeoutError):
-                    # Secondary timeout: if app ignores cancellation, don't hang
-                    await asyncio.wait_for(task, timeout=2.0)
 
         if startup_failed:
             raise LifespanError(
@@ -142,26 +137,27 @@ async def run_lifespan(
                 hint="Check your ASGI app's lifespan handler for exceptions at startup.",
             )
 
-        if not startup_timed_out:
-            logger.info("Lifespan startup complete")
+        started = True
+        logger.info("Lifespan startup complete")
         yield state
 
     finally:
         # Send shutdown event
-        if not app_finished.is_set():
+        if started and not app_finished.is_set():
             await receive_queue.put({"type": "lifespan.shutdown"})
 
-            # Wait for shutdown with timeout
+            deadline = shutdown_deadline() if shutdown_deadline else None
+            remaining = config.shutdown_timeout
+            if deadline is not None:
+                remaining = max(0.0, deadline - asyncio.get_running_loop().time())
             try:
-                await asyncio.wait_for(
-                    shutdown_complete.wait(),
-                    timeout=config.shutdown_timeout,
-                )
+                async with asyncio.timeout(remaining):
+                    await shutdown_complete.wait()
                 logger.info("Lifespan shutdown complete")
             except TimeoutError:
                 logger.warning(
                     "Lifespan shutdown timed out after %.1fs",
-                    config.shutdown_timeout,
+                    remaining,
                 )
 
         # Cancel the app task if still running

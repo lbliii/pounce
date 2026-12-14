@@ -1,0 +1,45 @@
+name: Stream endurance and worker recovery
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "41 4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stream-recovery-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      PYTHON_GIL: "0"
+      POUNCE_RECOVERY_SEED: ${{ github.run_id }}
+      POUNCE_RECOVERY_LOG: recovery.jsonl
+      POUNCE_SSE_CYCLES: ${{ github.event_name == 'pull_request' && '2' || '120' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.14t"
+      - run: uv sync --frozen --group dev
+      - name: Check worker fairness and generated HTTP round trips
+        run: |
+          .venv/bin/python -c "import sys, pounce; assert not sys._is_gil_enabled()"
+          echo "$POUNCE_RECOVERY_SEED" > recovery-seed.txt
+          .venv/bin/python -m pytest -q --hypothesis-seed="$POUNCE_RECOVERY_SEED" tests/unit/test_recovery_evidence.py tests/integration/test_worker_admission.py tests/integration/test_stream_roundtrip.py
+      - name: Reconnect streams and verify worker recovery
+        run: .venv/bin/python -m pytest -q -s -m benchmark benchmarks/test_sse_stress.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: recovery-evidence
+          path: |
+            recovery-seed.txt
+            recovery.jsonl

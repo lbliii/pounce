@@ -26,6 +26,7 @@ class _Counters:
     bytes_received: int = 0
     status_errors: int = 0
     transport_errors: int = 0
+    response_errors: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +56,7 @@ def run_fixed_rate(
     method: str = "GET",
     body_size: str | None = None,
     requests: Sequence[FixedRateRequest] | None = None,
+    expected_body: bytes | None = None,
 ) -> dict:
     """Drive *url* at ``rate`` scheduled requests/second.
 
@@ -62,7 +64,8 @@ def run_fixed_rate(
     queue records overload as dropped requests instead of silently extending
     the run and turning a fixed-rate test into a saturation test. Latency is
     measured from the intended schedule time through the complete response,
-    so queueing delay remains visible in tail percentiles.
+    so queueing delay remains visible in tail percentiles. Set expected_body
+    to require HTTP 200 and an exact payload match for every response.
     """
     if duration <= 0:
         raise ValueError("duration must be > 0")
@@ -74,7 +77,8 @@ def run_fixed_rate(
         raise ValueError("requests must contain at least one request variant")
 
     parsed = urlsplit(url)
-    if parsed.scheme != "http" or parsed.hostname is None:
+    hostname = parsed.hostname
+    if parsed.scheme != "http" or hostname is None:
         raise ValueError("fixed-rate driver supports http:// URLs only")
     target = parsed.path or "/"
     if parsed.query:
@@ -102,7 +106,7 @@ def run_fixed_rate(
                     request = request_plan[request_index % len(request_plan)]
                     if connection is None:
                         connection = http.client.HTTPConnection(
-                            parsed.hostname,
+                            hostname,
                             parsed.port or 80,
                             timeout=max(5.0, duration),
                         )
@@ -119,7 +123,12 @@ def run_fixed_rate(
                         with result_lock:
                             counters.completed += 1
                             counters.bytes_received += len(payload)
-                            counters.status_errors += int(response.status >= 400)
+                            if response.status >= 400:
+                                counters.status_errors += 1
+                            elif expected_body is not None and (
+                                response.status != 200 or payload != expected_body
+                            ):
+                                counters.response_errors += 1
                             latencies_ns.append(latency_ns)
                     except (OSError, http.client.HTTPException, TimeoutError):  # fmt: skip
                         connection.close()
@@ -161,7 +170,7 @@ def run_fixed_rate(
     for thread in workers:
         thread.join(timeout=1.0)
 
-    errors = dropped + counters.status_errors + counters.transport_errors
+    errors = dropped + counters.status_errors + counters.transport_errors + counters.response_errors
     avg_latency_ms = statistics.fmean(latencies_ns) / 1_000_000 if latencies_ns else 0.0
     raw = {
         "target_rps": rate,
@@ -170,6 +179,7 @@ def run_fixed_rate(
         "dropped": dropped,
         "status_errors": counters.status_errors,
         "transport_errors": counters.transport_errors,
+        "response_errors": counters.response_errors,
         "elapsed_seconds": round(elapsed, 6),
     }
     return {

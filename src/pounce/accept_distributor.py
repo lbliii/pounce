@@ -20,12 +20,50 @@ from pounce.config import ServerConfig
 logger = logging.getLogger("pounce.accept_distributor")
 
 
+CAPACITY_RESPONSE = (
+    b"HTTP/1.1 503 Service Unavailable\r\n"
+    b"Retry-After: 5\r\n"
+    b"Content-Length: 19\r\n"
+    b"Content-Type: text/plain\r\n"
+    b"Connection: close\r\n"
+    b"\r\n"
+    b"Service Unavailable"
+)
+
+
 def is_shared_socket(sockets: list[socket.socket]) -> bool:
     """True if all workers share the same socket (no SO_REUSEPORT)."""
     if len(sockets) < 2:
         return False
     first_id = id(sockets[0])
     return all(id(s) == first_id for s in sockets)
+
+
+class ConnectionQueue(queue.Queue[tuple[socket.socket, object]]):
+    """Make a nonempty queue readable alongside parked client sockets.
+
+    Queue calls both hooks under its mutex. A single byte represents the
+    nonempty state, regardless of backlog size or competing consumers.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reader, self._writer = socket.socketpair()
+
+    def _put(self, item: tuple[socket.socket, object]) -> None:
+        super()._put(item)
+        if self._qsize() == 1:
+            self._writer.sendall(b"1")
+
+    def _get(self) -> tuple[socket.socket, object]:
+        item = super()._get()
+        if self._qsize() == 0:
+            self.reader.recv(1)
+        return item
+
+    def close(self) -> None:
+        self.reader.close()
+        self._writer.close()
 
 
 class AcceptDistributor:

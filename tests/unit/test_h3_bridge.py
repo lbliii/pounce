@@ -215,7 +215,10 @@ class TestBuildH3Scope:
     def test_state_injected(self) -> None:
         state = {"tenant_registry": object()}
         scope = build_h3_scope(_h3_headers(), ServerConfig(), _CLIENT, _SERVER, state=state)
-        assert scope["state"] is state
+        assert scope["state"] is not state
+        assert scope["state"]["tenant_registry"] is state["tenant_registry"]
+        scope["state"]["request_marker"] = True
+        assert "request_marker" not in state
 
 
 # ---------------------------------------------------------------------------
