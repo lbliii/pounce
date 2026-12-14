@@ -126,13 +126,12 @@ Pounce serves standard ASGI, so any compliant app works without code changes.
 
 ## Verify Migration
 
-:::{checklist} Migration Verification
-:show-progress:
+**Migration Verification**
+
 - [ ] Pounce installed (`pounce --help` works)
 - [ ] Run command replaced (uvicorn → pounce)
 - [ ] Dockerfile / systemd updated if applicable
 - [ ] Application tested and serving correctly
-:::{/checklist}
 
 ## See Also
 

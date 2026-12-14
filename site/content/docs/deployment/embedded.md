@@ -91,7 +91,7 @@ path, `socket_path` reads it, and `url` raises because there is no TCP port.
 On Linux and macOS each request on the socket carries the client's uid, gid,
 and pid in `scope["extensions"]["pounce.peer"]`, and `uds_allowed_uids` can
 refuse other uids. See
-[Unix Socket Peer Credentials](../configuration/server-config.md#unix-socket-peer-credentials).
+[Unix Socket Peer Credentials](/docs/configuration/server-config/#unix-socket-peer-credentials).
 
 ## Frozen apps
 

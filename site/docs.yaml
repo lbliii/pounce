@@ -1,0 +1,51 @@
+presentation:
+  layout: docs
+  skin: lagoon
+  trusted_capabilities:
+  - scripts
+site:
+  name: Pounce
+  tagline: Python ASGI server
+  description: Run the app locally, watch the first chunk arrive and check what happens
+    to open requests during shutdown.
+  mark: P
+  home:
+    cta_primary:
+      label: Run an app
+      href: /docs/get-started/
+    cta_secondary:
+      label: Plan a deployment
+      href: /docs/deployment/
+  navigation:
+    documentation:
+      menu_label: Documentation
+      dropdown_href: /docs/
+      overview:
+        href: /docs/
+        kicker: Explore
+        title: Pounce
+        blurb: Run the app locally, watch the first chunk arrive and check what happens
+          to open requests during shutdown.
+      links:
+      - href: /docs/get-started/
+        label: Run an app
+        blurb: Python ASGI server
+        icon: book-open
+      - href: /docs/deployment/
+        label: Plan a deployment
+        blurb: Pounce documentation
+        icon: code
+    develop:
+      menu_label: Tools
+      dropdown_href: /develop/
+      overview:
+        href: /develop/
+        kicker: Pounce
+        title: Documentation tools
+        blurb: Explore the catalog and machine-readable reference.
+      links:
+      - href: /develop/
+        label: Catalog and exports
+        blurb: Find Markdown, search and agent resources.
+        icon: code
+mounts: mounts.yaml

@@ -6,55 +6,44 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Status: Beta](https://img.shields.io/badge/status-beta-yellow.svg)](https://pypi.org/project/bengal-pounce/)
 
-**Pure Python ASGI server for Python 3.14t, with a frozen config model and a low-overhead HTTP/1.1 fast path.**
+**Stream a response from an existing ASGI app**
 
-```python
-import pounce
+Run the app locally, watch the first chunk arrive and check what happens to open requests during shutdown.
 
-pounce.run("myapp:app")
+[Run an app](https://lbliii.github.io/pounce/docs/get-started/) · [Plan a deployment](https://lbliii.github.io/pounce/docs/deployment/) · [Architecture](docs/architecture-guide.md)
+
+**Beta · Python 3.14+**
+
+```bash
+pip install bengal-pounce
 ```
 
----
+Save this as `example.py`.
 
-## What is Pounce?
+```python
+import asyncio
 
-Pounce is a Python ASGI server for Python 3.14+, with a worker model designed for
-free-threaded Python 3.14t. It runs standard ASGI applications, supports streaming
-responses, and gives you a clear upgrade path from process-based servers such as
-Uvicorn.
+async def app(scope, receive, send):
+    if scope["type"] == "lifespan":
+        while True:
+            event = await receive()
+            if event["type"] == "lifespan.startup":
+                await send({"type": "lifespan.startup.complete"})
+            elif event["type"] == "lifespan.shutdown":
+                await send({"type": "lifespan.shutdown.complete"})
+                return
+    if scope["type"] != "http":
+        return
+    await send({"type": "http.response.start", "status": 200, "headers": []})
+    await send({"type": "http.response.body", "body": b"first\n", "more_body": True})
+    await asyncio.sleep(1)
+    await send({"type": "http.response.body", "body": b"last\n"})
+```
 
-Pounce's built-in HTTP/1.1 parser is optimized for the sync worker hot path, its
-`ServerConfig` object is frozen after construction, and thread-worker reloads
-use generational worker swaps with drain behavior.
-
-On Python 3.14t, worker threads share one interpreter and one copy of your app. On GIL
-builds, Pounce falls back to forked multi-process workers automatically. Apps
-used with multiple process workers must keep pre-fork state fork-safe: create
-thread-, executor-, and connection-owning resources in `pounce.worker.startup`,
-or use `workers=1`. See the [worker guide](site/content/docs/deployment/workers.md#process-workers-gil).
-
-**Why people pick it:**
-
-- **ASGI-first** — Runs standard ASGI apps with CLI and programmatic entry points
-- **Free-threading native** — True thread parallelism with a frozen shared `ServerConfig`
-- **Fast-path parsing** — Built-in HTTP/1.1 parser for sync workers with tested smuggling and header-limit checks
-- **Protocol extras** — HTTP/2, HTTP/3, and WebSocket are install-gated optional paths with protocol-specific support boundaries
-- **Thread-worker reloads** — Rolling restart uses generational worker swap with drain behavior on supported worker modes
-- **Observable surfaces** — Typed lifecycle events, optional Prometheus metrics, OpenTelemetry, and Server-Timing headers
-- **Optional helpers** — TLS, compression, static files, middleware, rate limiting, and request queueing stay opt-in
-- **Migration path** — Familiar CLI for teams moving from Uvicorn-style deployments
-
-See [docs/design/core-contract.md](docs/design/core-contract.md) for the supported core,
-optional helpers, and proof required for public claims.
-
-## Use Pounce For
-
-- **Serving ASGI apps** — Tunable workers, TLS, graceful shutdown, and deployment controls
-- **Free-threaded Python deployments** — Shared-memory worker threads on Python 3.14t
-- **Streaming workloads** — Server-sent events, streamed HTML, and token-by-token responses
-- **Teams migrating from Uvicorn** — Similar CLI shape with a different worker model
-
----
+Start `pounce serve --app example:app --port 8000 --worker-mode async` and run `curl -N http://127.0.0.1:8000/` in another
+terminal. Watch for **first** followed by **last**. Repeat through your proxy
+to check buffering. [Review drain behavior](https://lbliii.github.io/pounce/docs/deployment/lifecycle/)
+before replacing an existing server.
 
 ## Framework Compatibility
 
@@ -222,6 +211,8 @@ workers using `fork`. The supervisor detects the runtime through
 `sys._is_gil_enabled()`. Pounce does not currently offer a `spawn` or
 `forkserver` process-worker mode; apps must satisfy the
 [pre-fork safety contract](site/content/docs/deployment/workers.md#process-workers-gil).
+Keep pre-fork state fork-safe. Create thread pools and database connections
+in `pounce.worker.startup` after the fork, or set `workers=1`.
 Startup output and `/_pounce/info` expose the resolved model.
 
 `worker_mode="subinterpreter"` is explicit and uses isolated async workers even
@@ -326,24 +317,6 @@ pytest
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, feedback loops, and recipes
 (how to add a test, a config field, or an error). Read [AGENTS.md](AGENTS.md)
 for the project's design philosophy and stop-and-ask escape hatches.
-
----
-
-## The Bengal Ecosystem
-
-A structured reactive stack — every layer written in pure Python for 3.14t free-threading.
-
-| | | | |
-|--:|---|---|---|
-| **ᓚᘏᗢ** | [Bengal](https://github.com/lbliii/bengal) | Static site generator | [Docs](https://lbliii.github.io/bengal/) |
-| **∿∿** | [Purr](https://github.com/lbliii/purr) | Content runtime | — |
-| **⌁⌁** | [Chirp](https://github.com/lbliii/chirp) | Web framework | [Docs](https://lbliii.github.io/chirp/) |
-| **=^..^=** | **Pounce** | ASGI server ← You are here | [Docs](https://lbliii.github.io/pounce/) |
-| **)彡** | [Kida](https://github.com/lbliii/kida) | Template engine | [Docs](https://lbliii.github.io/kida/) |
-| **ฅᨐฅ** | [Patitas](https://github.com/lbliii/patitas) | Markdown parser | [Docs](https://lbliii.github.io/patitas/) |
-| **⌾⌾⌾** | [Rosettes](https://github.com/lbliii/rosettes) | Syntax highlighter | [Docs](https://lbliii.github.io/rosettes/) |
-
-Python-native. Free-threading ready. No npm required.
 
 ---
 

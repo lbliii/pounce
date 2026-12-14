@@ -1,64 +1,25 @@
 ---
-title: The Bengal Ecosystem
-description: A structured reactive stack — every layer written in pure Python for 3.14t free-threading
-draft: false
+title: Pounce in the Bengal stack
+description: How Pounce connects to the other Python libraries and when to use each one.
 weight: 50
-lang: en
-type: doc
 tags: [about, ecosystem]
-keywords: [ecosystem, bengal, purr, chirp, pounce, kida, patitas, rosettes]
-icon: layers
 ---
 
-# The Bengal Ecosystem
+Pounce runs ASGI applications. Start with the server if you already have an app and want to control streaming, worker settings or graceful shutdown. Choose Chirp when you also need routing and page rendering.
 
-A structured reactive stack — every layer written in pure Python for 3.14t free-threading.
+## Choose a starting point
 
-## Stack Overview
+- [Publish documentation with Furatena](https://github.com/lbliii/furatena) to turn a guide into HTML, Markdown and a searchable catalog.
+- [Build a web app with Chirp](https://lbliii.github.io/chirp/) to serve a page and update individual parts of it from Python.
 
-```mermaid
-flowchart TB
-    subgraph contentLayer [Content Layer]
-        Patitas[Patitas - Markdown Parser]
-        Rosettes[Rosettes - Syntax Highlighter]
-    end
+## Work on a single layer
 
-    subgraph renderLayer [Rendering Layer]
-        Kida[Kida - Template Engine]
-    end
-
-    subgraph appLayer [Application Layer]
-        Chirp[Chirp - Web Framework]
-    end
-
-    subgraph transportLayer [Transport Layer]
-        Pounce[Pounce - ASGI Server]
-    end
-
-    subgraph orchestrationLayer [Orchestration]
-        Bengal[Bengal - Static Site Gen]
-        Purr[Purr - Content Runtime]
-    end
-
-    Rosettes --> Patitas
-    Patitas --> Kida
-    Kida --> Chirp
-    Chirp --> Pounce
-    Chirp --> Patitas
-    Bengal --> Patitas
-    Bengal --> Kida
-    Purr --> Pounce
-    Purr --> Bengal
-```
-
-| | | | |
-|--:|---|---|---|
-| **ᓚᘏᗢ** | [Bengal](https://github.com/lbliii/bengal) | Static site generator | [Docs](https://lbliii.github.io/bengal/) |
-| **∿∿** | [Purr](https://github.com/lbliii/purr) | Content runtime | — |
-| **⌁⌁** | [Chirp](https://github.com/lbliii/chirp) | Web framework | [Docs](https://lbliii.github.io/chirp/) |
-| **=^..^=** | **Pounce** | ASGI server ← You are here | [Docs](https://lbliii.github.io/pounce/) |
-| **)彡** | [Kida](https://github.com/lbliii/kida) | Template engine | [Docs](https://lbliii.github.io/kida/) |
-| **ฅᨐฅ** | [Patitas](https://github.com/lbliii/patitas) | Markdown parser | [Docs](https://lbliii.github.io/patitas/) |
-| **⌾⌾⌾** | [Rosettes](https://github.com/lbliii/rosettes) | Syntax highlighter | [Docs](https://lbliii.github.io/rosettes/) |
-
-Python-native. Free-threading ready. No npm required.
+| Task | Project |
+| --- | --- |
+| Render components with named slots | [Kida](https://lbliii.github.io/kida/) |
+| Serve an ASGI app | [Pounce](https://lbliii.github.io/pounce/) |
+| Parse Markdown into a typed tree | [Patitas](https://lbliii.github.io/patitas/) |
+| Highlight code | [Rosettes](https://lbliii.github.io/rosettes/) |
+| Drive QUIC and HTTP/3 | [Zoomies](https://lbliii.github.io/zoomies/) |
+| Expose a command to a terminal and an MCP client | [Milo](https://lbliii.github.io/milo-cli/) |
+| Validate and render a page from a single file | [Plume](https://github.com/lbliii/plume) |
