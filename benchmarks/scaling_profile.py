@@ -78,6 +78,7 @@ def _sample(server: str, workers: int, args: argparse.Namespace) -> dict:
             connections=args.connections,
             rate=args.rate,
             expected_body=_PAGE,
+            driver_timing=args.driver_timing,
         )
 
     try:
@@ -94,10 +95,11 @@ def _sample(server: str, workers: int, args: argparse.Namespace) -> dict:
             connections=args.connections,
             rate=100,
             expected_body=_EVENT,
+            driver_timing=args.driver_timing,
         )
     finally:
         _stop_server(proc)
-    return {
+    row = {
         "server": server,
         "workers": workers,
         "model": model,
@@ -109,6 +111,9 @@ def _sample(server: str, workers: int, args: argparse.Namespace) -> dict:
         "first_event_p99_ms": events["p99_latency_ms"],
         "event_errors": events["errors"],
     }
+    if args.driver_timing:
+        row["event_driver_timing"] = json.loads(events["load_tool_stdout"])["driver_timing"]
+    return row
 
 
 def _host_limits() -> dict:
@@ -131,6 +136,11 @@ def main() -> int:
         default=["pounce", "uvicorn"],
     )
     parser.add_argument("--server-cpus", help="Linux taskset CPU list for server and its children")
+    parser.add_argument(
+        "--driver-timing",
+        action="store_true",
+        help="Separate scheduler, client queue and HTTP timing for diagnostics",
+    )
     parser.add_argument("--rate", type=int, default=500)
     parser.add_argument("--connections", type=int, default=16)
     parser.add_argument("--duration", type=int, default=10)

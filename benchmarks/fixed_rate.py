@@ -47,6 +47,43 @@ def _percentile_ms(latencies_ns: list[int], percentile: float) -> float:
     return ordered[min(rank, len(ordered)) - 1] / 1_000_000
 
 
+@dataclass(slots=True)
+class _DriverTiming:
+    """Producer owns schedule data. Workers append attempts under the result lock."""
+
+    lateness_ns: list[int] = field(default_factory=list)
+    attempts: list[tuple[int, int, int]] = field(default_factory=list)
+    first_drop: tuple[int, int] | None = None
+
+    def report(self, capacity: int) -> dict:
+        """Summarize after all workers join, using the same monotonic clock."""
+
+        def distribution(values: list[int]) -> dict:
+            return {
+                "samples": len(values),
+                "p99_ms": _percentile_ms(values, 0.99),
+                "max_ms": max(values, default=0) / 1_000_000,
+            }
+
+        first = None
+        if self.first_drop is not None:
+            index, at = self.first_drop
+            # The producer can wake late and immediately fill an idle queue.
+            # Keep the lead-up and count overlapping calls without assigning blame.
+            window = self.lateness_ns[max(0, index - capacity) : index + 1]
+            first = {
+                "index": index,
+                "max_recent_lateness_ms": max(window) / 1_000_000,
+                "requests_in_flight": sum(start <= at < end for _, start, end in self.attempts),
+            }
+        return {
+            "scheduler": distribution(self.lateness_ns),
+            "client_queue": distribution([start - queued for queued, start, _ in self.attempts]),
+            "http": distribution([end - start for _, start, end in self.attempts]),
+            "first_drop": first,
+        }
+
+
 def run_fixed_rate(
     url: str,
     *,
@@ -57,6 +94,7 @@ def run_fixed_rate(
     body_size: str | None = None,
     requests: Sequence[FixedRateRequest] | None = None,
     expected_body: bytes | None = None,
+    driver_timing: bool = False,
 ) -> dict:
     """Drive *url* at ``rate`` scheduled requests/second.
 
@@ -89,7 +127,10 @@ def run_fixed_rate(
         tuple(requests) if requests is not None else (FixedRateRequest(method, body, headers),)
     )
 
-    schedule: queue.Queue[tuple[int, int] | None] = queue.Queue(maxsize=max(2, connections * 2))
+    timing = _DriverTiming() if driver_timing else None
+    schedule: queue.Queue[tuple[int, int, int] | None] = queue.Queue(
+        maxsize=max(2, connections * 2)
+    )
     latencies_ns: list[int] = []
     counters = _Counters()
     result_lock = threading.Lock()
@@ -102,7 +143,7 @@ def run_fixed_rate(
                 try:
                     if scheduled is None:
                         return
-                    scheduled_ns, request_index = scheduled
+                    scheduled_ns, request_index, queued_ns = scheduled
                     request = request_plan[request_index % len(request_plan)]
                     if connection is None:
                         connection = http.client.HTTPConnection(
@@ -110,6 +151,7 @@ def run_fixed_rate(
                             parsed.port or 80,
                             timeout=max(5.0, duration),
                         )
+                    send_ns = time.perf_counter_ns() if timing is not None else 0
                     try:
                         connection.request(
                             request.method,
@@ -119,8 +161,11 @@ def run_fixed_rate(
                         )
                         response = connection.getresponse()
                         payload = response.read()
-                        latency_ns = time.perf_counter_ns() - scheduled_ns
+                        finished_ns = time.perf_counter_ns()
+                        latency_ns = finished_ns - scheduled_ns
                         with result_lock:
+                            if timing is not None:
+                                timing.attempts.append((queued_ns, send_ns, finished_ns))
                             counters.completed += 1
                             counters.bytes_received += len(payload)
                             if response.status >= 400:
@@ -131,9 +176,12 @@ def run_fixed_rate(
                                 counters.response_errors += 1
                             latencies_ns.append(latency_ns)
                     except (OSError, http.client.HTTPException, TimeoutError):  # fmt: skip
+                        failed_ns = time.perf_counter_ns() if timing is not None else 0
                         connection.close()
                         connection = None
                         with result_lock:
+                            if timing is not None:
+                                timing.attempts.append((queued_ns, send_ns, failed_ns))
                             counters.transport_errors += 1
                 finally:
                     schedule.task_done()
@@ -156,10 +204,16 @@ def run_fixed_rate(
         remaining_ns = due_ns - time.perf_counter_ns()
         if remaining_ns > 0:
             time.sleep(remaining_ns / 1_000_000_000)
+        queued_ns = 0
+        if timing is not None:
+            queued_ns = time.perf_counter_ns()
+            timing.lateness_ns.append(queued_ns - due_ns)
         try:
-            schedule.put_nowait((due_ns, request_index))
+            schedule.put_nowait((due_ns, request_index, queued_ns))
             scheduled += 1
         except queue.Full:
+            if timing is not None and timing.first_drop is None:
+                timing.first_drop = (request_index, queued_ns)
             dropped += 1
 
     schedule.join()
@@ -172,7 +226,7 @@ def run_fixed_rate(
 
     errors = dropped + counters.status_errors + counters.transport_errors + counters.response_errors
     avg_latency_ms = statistics.fmean(latencies_ns) / 1_000_000 if latencies_ns else 0.0
-    raw = {
+    raw: dict = {
         "target_rps": rate,
         "scheduled": scheduled,
         "completed": counters.completed,
@@ -182,6 +236,8 @@ def run_fixed_rate(
         "response_errors": counters.response_errors,
         "elapsed_seconds": round(elapsed, 6),
     }
+    if timing is not None:
+        raw["driver_timing"] = timing.report(schedule.maxsize)
     return {
         "req_per_sec": counters.completed / elapsed,
         "avg_latency_ms": avg_latency_ms,
