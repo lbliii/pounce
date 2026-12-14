@@ -213,6 +213,18 @@ class TestH1SendBody:
         raw = proto.send_body(b"hello", more=False)
         assert b"hello" in raw
 
+    def test_fixed_length_body_avoids_a_copy_and_finishes_the_cycle(self):
+        proto = H1Protocol()
+        body = b"x" * (1024 * 1024)
+        proto.receive_data(_make_request())
+        proto.send_response(200, [(b"content-length", str(len(body)).encode())])
+
+        assert proto.send_body(body) is body
+        proto.start_new_cycle()
+        proto.receive_data(_make_request())
+        proto.send_response(200, [(b"transfer-encoding", b"chunked")])
+        assert proto.send_body(b"end") == b"3\r\nend\r\n0\r\n\r\n"
+
     def test_chunked_body(self):
         proto = H1Protocol()
         proto.receive_data(_make_request("GET", "/"))

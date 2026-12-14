@@ -14,7 +14,7 @@ pounce serve --app examples.<name>:app
 
 A few examples (`production_server`, `metrics_monitoring`, `rate_limiting_demo`,
 `static_files`, `http3_prototype`, `programmatic_server`, `embedded_server`,
-`subinterpreter_server`, `railway_deploy`, `multi_tenant_app`) configure the
+`subinterpreter_server`, `bounded_render`, `railway_deploy`, `multi_tenant_app`) configure the
 server in code and can be launched with `python examples/<name>.py`. The run
 command in the index below is authoritative for each example.
 
@@ -28,7 +28,7 @@ pip install bengal-chirp         # chirp framework example
 
 ## Index
 
-All 22 examples (excluding `__init__.py`) are listed below. The smoke tests in
+All 23 examples (excluding `__init__.py`) are listed below. The smoke tests in
 [`tests/integration/test_examples.py`](../tests/integration/test_examples.py)
 keep these run commands and endpoints honest.
 
@@ -82,11 +82,30 @@ keep these run commands and endpoints honest.
 | File | What it shows | Run | Endpoints / output | Extras | Status |
 |------|---------------|-----|--------------------|--------|--------|
 | `chirp_app.py` | Serving a chirp (companion framework) app unmodified. | `pounce serve --app examples.chirp_app:app` | `GET /` → chirp response | `bengal-chirp` | prototype |
+| `bounded_render.py` | Offload selected CPU-heavy HTML renders while keeping short requests on async workers. | `PYTHON_GIL=0 python examples/bounded_render.py` | `GET /report`, `GET /health` | free-threaded Python, `bengal-chirp` | prototype |
 | `http3_prototype.py` | Minimal HTTP/3 (QUIC) request/response via zoomies. | `python examples/http3_prototype.py` | `GET /` over HTTP/3 on `:4433` (TLS required) | `h3` + TLS cert | prototype |
 
 > **Status legend:** `production` — safe pattern to copy into real apps;
 > `example` — illustrative, tuned for demos (low limits, localhost binds);
 > `prototype` — optional-limited, not part of the core contract.
+
+### Choosing a rendering path
+
+On async workers, start with a synchronous Chirp handler that renders a
+self-contained page before returning a `Response`. Returning a deferred
+`Template` from that handler leaves rendering on the event loop.
+
+When expensive requests bunch up on one loop, try [bounded_render.py](bounded_render.py).
+It shares a process-local pool across loops, copies only a short label into
+each job, and responds with 503 when running and queued work fills the pool.
+A cancelled request can skip work still waiting in the queue. A running render
+holds its slot until completion. The example sets no server-wide defaults.
+
+Measure the full mix before sizing the pool. Track rejections, page latency,
+and the slowest short requests. The job count does not cap buffered response
+bytes or enforce fairness between tenants. Keep session access, authorization
+and response negotiation on the request thread. Use the normal typed rendering
+path for htmx fragments, context-dependent templates and automatic view tracing.
 
 ## Production Server
 
