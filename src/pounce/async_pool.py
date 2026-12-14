@@ -14,6 +14,7 @@ import queue
 import socket
 import ssl
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,7 +26,9 @@ from pounce._timing import elapsed_ms, monotonic_ns
 from pounce._types import ASGIApp
 from pounce.asgi import set_connection_peer
 from pounce.asgi.bridge import SendState, create_send
+from pounce.asgi.sync_bridge import StreamContinuation
 from pounce.config import ServerConfig
+from pounce.executor import RequestExecutor
 from pounce.lifecycle import (
     LifecycleCollector,
     ResponseCompleted,
@@ -34,6 +37,7 @@ from pounce.lifecycle import (
 )
 from pounce.protocols._base import RequestReceived
 from pounce.protocols.h1 import H1Protocol
+from pounce.transport import close_writer
 
 
 def _create_h1_protocol(
@@ -54,6 +58,8 @@ class StreamingHandoff:
     request_id: str | None
     worker_id: int = 0
     connection_id: int = 0
+    continuation: StreamContinuation | None = None
+    release: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,9 +72,26 @@ class WebSocketHandoff:
     server: tuple[str, int]
     scope: dict[str, Any]
     peer: dict[str, int | None] | None = None
+    release: Callable[[], None] | None = None
 
 
 type HandoffRequest = StreamingHandoff | WebSocketHandoff
+
+
+class _StreamProtocol(asyncio.StreamReaderProtocol):
+    """Signal disconnect without consuming any follow-up request bytes."""
+
+    def __init__(self, reader: asyncio.StreamReader) -> None:
+        super().__init__(reader)
+        self.disconnected = asyncio.Event()
+
+    def eof_received(self) -> bool | None:
+        self.disconnected.set()
+        return super().eof_received()
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        self.disconnected.set()
+        super().connection_lost(exc)
 
 
 class AsyncPool:
@@ -91,6 +114,8 @@ class AsyncPool:
         "_pool_shutdown",
         "_queue",
         "_ssl_context",
+        "_wait_lock",
+        "_waiter",
     )
 
     def __init__(
@@ -109,6 +134,10 @@ class AsyncPool:
         self._lifecycle = lifecycle_collector
         self._lifespan_state: dict[str, Any] = {}
         self._queue: queue.Queue[HandoffRequest] = queue.Queue()
+        # Only the pool loop touches asyncio objects. Producers atomically
+        # claim the current wakeup, then schedule it on that loop.
+        self._wait_lock = threading.Lock()
+        self._waiter: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
         self._handoff_tasks: set[asyncio.Task[None]] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
         # Per-pool shutdown, distinct from the shared ``_ext_shutdown`` so a
@@ -139,10 +168,45 @@ class AsyncPool:
         whole server (issue #102).
         """
         self._pool_shutdown.set()
+        self._wake_consumer()
 
-    def accept_handoff(self, handoff: HandoffRequest) -> None:
-        """Accept a handoff from a SyncWorker (thread-safe)."""
+    def accept_handoff(self, handoff: HandoffRequest) -> asyncio.Task[None] | None:
+        """Queue new apps. Keep live producers on their originating worker loop."""
+        if isinstance(handoff, StreamingHandoff) and handoff.continuation is not None:
+            loop = handoff.continuation.producer.get_loop()
+            return self._create_handoff_task(loop, handoff)
         self._queue.put(handoff)
+        self._wake_consumer()
+        return None
+
+    def _wake_consumer(self) -> None:
+        """Coalesce a burst into one cross-thread wakeup per idle wait."""
+        with self._wait_lock:
+            if self._waiter is not None:
+                loop, ready = self._waiter
+                self._waiter = None
+                loop.call_soon_threadsafe(ready.set)
+
+    async def _wait_for_handoff(self) -> None:
+        ready = asyncio.Event()
+        with self._wait_lock:
+            # An enqueue or shutdown may have raced with get_nowait().
+            # Producers publish first, then take this lock to signal us.
+            if not self._queue.empty() or self._pool_shutdown.is_set():
+                return
+            self._waiter = asyncio.get_running_loop(), ready
+        try:
+            if self._ext_shutdown is None:
+                await ready.wait()
+            else:
+                # Only the external supervisor-failure watchdog needs a
+                # timer. New work and normal shutdown always wake directly.
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(0.05):
+                        await ready.wait()
+        finally:
+            with self._wait_lock:
+                self._waiter = None
 
     def run(self) -> None:
         """Run the event loop until shutdown (blocking)."""
@@ -163,6 +227,9 @@ class AsyncPool:
         ``request_shutdown()`` is never delivered (e.g. a supervisor fault).
         """
         self._loop = asyncio.get_running_loop()
+        self._loop.set_default_executor(
+            RequestExecutor(max_workers=self._config.executor_threads_per_worker or None)
+        )
 
         safety_deadline: float | None = None
         while not self._pool_shutdown.is_set():
@@ -176,7 +243,7 @@ class AsyncPool:
             try:
                 handoff = self._queue.get_nowait()
             except queue.Empty:
-                await asyncio.sleep(0.05)
+                await self._wait_for_handoff()
                 continue
 
             self._start_handoff(handoff)
@@ -189,9 +256,27 @@ class AsyncPool:
 
     def _start_handoff(self, handoff: HandoffRequest) -> None:
         """Schedule a handoff as a tracked task."""
-        task = asyncio.create_task(self._handle_handoff_async(handoff))
+        task = self._create_handoff_task(asyncio.get_running_loop(), handoff)
         self._handoff_tasks.add(task)
         task.add_done_callback(self._handoff_tasks.discard)
+
+    def _create_handoff_task(
+        self, loop: asyncio.AbstractEventLoop, handoff: HandoffRequest
+    ) -> asyncio.Task[None]:
+        def finished(_: asyncio.Task[None]) -> None:
+            # A cancellation before the first coroutine step skips its finally.
+            if isinstance(handoff, StreamingHandoff) and handoff.continuation is not None:
+                producer = handoff.continuation.producer
+                if not producer.done():
+                    producer.cancel()
+            with contextlib.suppress(OSError):
+                handoff.conn.close()
+            if handoff.release is not None:
+                handoff.release()
+
+        task = loop.create_task(self._handle_handoff_async(handoff))
+        task.add_done_callback(finished)
+        return task
 
     async def _drain_queued_handoffs(self, timeout: float) -> None:
         """Pull and start any handoffs that land during the drain window.
@@ -252,13 +337,13 @@ class AsyncPool:
                 handoff.conn.close()
 
     async def _handle_streaming_handoff(self, handoff: StreamingHandoff) -> None:
-        """Handle HTTP streaming handoff: wrap socket, run app from scratch."""
+        """Handle HTTP streaming handoff: wrap the socket and attach its producer."""
         conn = handoff.conn
         scope = handoff.scope
         body = handoff.body
 
         reader = asyncio.StreamReader()
-        protocol = asyncio.StreamReaderProtocol(reader)
+        protocol = _StreamProtocol(reader)
         loop = asyncio.get_running_loop()
         try:
             transport, _ = await loop.connect_accepted_socket(lambda: protocol, conn)
@@ -273,6 +358,12 @@ class AsyncPool:
         )
 
         request_method = scope.get("method", "GET").encode()
+        # The sync parser already consumed the request. Put h11 into the
+        # response phase before an informational send (invalid from IDLE).
+        # This transport owns exactly one response and closes afterwards.
+        proto.receive_data(
+            request_method + b" / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
         raw_headers = scope.get("headers", [])
         request_headers = tuple(
             (
@@ -303,8 +394,16 @@ class AsyncPool:
                 if enc:
                     compressor = create_compressor(enc)
 
+        live = handoff.continuation
+        delivered = live.body_received if live is not None else False
+
         async def receive() -> dict[str, Any]:
-            return {"type": "http.request", "body": body, "more_body": False}
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            await protocol.disconnected.wait()
+            return {"type": "http.disconnect"}
 
         send_state = SendState()
         request_started_ns = monotonic_ns()
@@ -341,10 +440,23 @@ class AsyncPool:
 
         scope = dict(scope)
         if self._lifespan_state:
-            scope["state"] = self._lifespan_state
+            scope["state"] = self._lifespan_state.copy()
 
-        try:
+        async def run_stream() -> None:
             await self._app(scope, receive, send)
+
+        # A producer can be asleep between writes without awaiting receive.
+        # Own both tasks here so cancellation also releases the subscription.
+        if live is None:
+            producer = asyncio.create_task(run_stream())
+        else:
+            producer = live.producer
+            live.transport.set_result((receive, send))
+        closed = asyncio.create_task(protocol.disconnected.wait())
+        try:
+            await asyncio.wait((producer, closed), return_when=asyncio.FIRST_COMPLETED)
+            if producer.done() or send_state.response_complete:
+                await producer
         except RequestTimeoutError as exc:
             if exc.code != "POUNCE_TIMEOUT_WRITE":
                 raise
@@ -359,12 +471,18 @@ class AsyncPool:
                 except (OSError, ConnectionError, RequestTimeoutError):  # fmt: skip
                     pass
         finally:
+            for task in (producer, closed):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(producer, closed, return_exceptions=True)
             if self._lifecycle is not None:
                 if stream_started_ns:
                     if self._pool_shutdown.is_set():
                         reason = "drain"
                     elif send_state.response_complete:
                         reason = "complete"
+                    elif protocol.disconnected.is_set():
+                        reason = "client_disconnect"
                     else:
                         reason = "error"
                     self._lifecycle.record(
@@ -388,11 +506,7 @@ class AsyncPool:
                         streaming=send_state.streaming,
                     )
                 )
-            try:
-                writer.close()
-                await writer.wait_closed()
-            except (OSError, ConnectionError):  # fmt: skip
-                pass
+            await close_writer(writer, self._config.write_timeout)
 
     async def _handle_websocket_handoff(self, handoff: WebSocketHandoff) -> None:
         """Handle WebSocket handoff: wrap socket, run handle_websocket."""
@@ -430,8 +544,4 @@ class AsyncPool:
         except Exception:
             self._logger.exception("WebSocket handoff error")
         finally:
-            try:
-                writer.close()
-                await writer.wait_closed()
-            except (OSError, ConnectionError):  # fmt: skip
-                pass
+            await close_writer(writer, self._config.write_timeout)

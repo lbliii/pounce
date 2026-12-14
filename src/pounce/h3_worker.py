@@ -18,6 +18,7 @@ from typing import Any
 from pounce._cpu_affinity import maybe_pin_worker
 from pounce._types import ASGIApp
 from pounce.config import ServerConfig
+from pounce.executor import RequestExecutor
 from pounce.protocols.h3 import is_h3_available
 
 
@@ -110,6 +111,9 @@ class H3Worker:
         )
 
         self._loop = asyncio.get_running_loop()
+        self._loop.set_default_executor(
+            RequestExecutor(max_workers=self._config.executor_threads_per_worker or None)
+        )
         self._async_shutdown = asyncio.Event()
 
         bridge_task: asyncio.Task[None] | None = None

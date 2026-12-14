@@ -1,5 +1,8 @@
 """Tests for pounce.asgi.sync_bridge — sync ASGI invocation."""
 
+import asyncio
+from contextvars import ContextVar
+
 from pounce._types import Scope, Send
 from pounce.asgi.sync_bridge import SyncResponse, call_asgi_sync
 
@@ -143,3 +146,18 @@ def test_call_asgi_sync_drops_header_with_empty_name_after_strip() -> None:
     names = [name for name, _ in response.headers]
     assert b"" not in names
     assert (b"x-ok", b"fine") in response.headers
+
+
+def test_reused_runner_keeps_request_context_separate() -> None:
+    tenant = ContextVar("tenant", default="unset")
+
+    async def app(scope: Scope, receive: object, send: Send) -> None:
+        previous = tenant.get()
+        tenant.set(scope["path"])
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": previous.encode()})
+
+    with asyncio.Runner() as runner:
+        for path in ("/first", "/second"):
+            result = call_asgi_sync(app, {"type": "http", "path": path}, b"", runner=runner)
+            assert result.body == b"unset"

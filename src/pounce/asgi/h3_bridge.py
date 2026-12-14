@@ -125,7 +125,7 @@ def build_h3_scope(
         trusted_hops=config.forwarded_for_trusted_hops,
     )
     if state is not None:
-        scope["state"] = state
+        scope["state"] = state.copy()
     return scope
 
 

@@ -6,6 +6,7 @@ Integration tests for lifespan state injection into request scopes.
 import asyncio
 import contextlib
 import socket
+from contextvars import ContextVar
 
 from pounce.config import ServerConfig
 from pounce.worker import Worker
@@ -84,7 +85,8 @@ async def test_request_scope_has_lifespan_state():
         # Verify scope had state
         assert request_scope_seen is not None
         assert "state" in request_scope_seen
-        assert request_scope_seen["state"] is lifespan_state
+        assert request_scope_seen["state"] is not lifespan_state
+        assert request_scope_seen["state"]["config"] is lifespan_state["config"]
         assert request_scope_seen["state"]["db"] == "mock_db"
         assert request_scope_seen["state"]["config"]["setting"] == "value"
 
@@ -95,13 +97,26 @@ async def test_request_scope_has_lifespan_state():
         sock.close()
 
 
-async def test_multiple_requests_share_same_state():
-    """Test that multiple requests see the same state dict."""
+async def test_requests_share_resources_but_own_their_state_namespace():
+    """A top-level write in one request must never reach another request."""
     scopes_seen = []
+    both_started = asyncio.Event()
+    marker = ContextVar("request", default=None)
+    background = []
 
     async def app(scope, receive, send):
         if scope["type"] == "http":
+            assert "request_marker" not in scope["state"]
+            scope["state"]["request_marker"] = len(scopes_seen)
             scopes_seen.append(scope)
+            if len(scopes_seen) == 2:
+                both_started.set()
+            await asyncio.wait_for(both_started.wait(), timeout=1)
+            assert scope["state"].pop("shared") is lifespan_state["shared"]
+            with marker.set(scope["state"]["request_marker"]):
+                explicit = await asyncio.to_thread(marker.get)
+                implicit = await asyncio.get_running_loop().run_in_executor(None, marker.get)
+                background.append((explicit, implicit))
 
             await send(
                 {
@@ -127,7 +142,7 @@ async def test_multiple_requests_share_same_state():
     worker = Worker(config, app, sock)
 
     # Set lifespan state
-    lifespan_state = {"shared": "data"}
+    lifespan_state = {"shared": object()}
     worker.set_lifespan_state(lifespan_state)
 
     request_data = b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
@@ -148,17 +163,19 @@ async def test_multiple_requests_share_same_state():
     await asyncio.sleep(0.1)
 
     try:
-        # Make multiple requests
-        await make_request()
-        await make_request()
+        # Overlap two requests, then check a fresh one after both have finished.
+        await asyncio.gather(make_request(), make_request())
         await make_request()
 
-        # All requests should have seen the same state dict
         assert len(scopes_seen) == 3
-        for scope in scopes_seen:
+        assert sorted(background) == [(0, None), (1, None), (2, None)]
+        assert "request_marker" not in lifespan_state
+        for i, scope in enumerate(scopes_seen):
             assert "state" in scope
-            assert scope["state"] is lifespan_state
-            assert scope["state"]["shared"] == "data"
+            assert scope["state"] is not lifespan_state
+            assert scope["state"]["request_marker"] == i
+            assert "shared" not in scope["state"]
+        assert "shared" in lifespan_state
 
     finally:
         worker.shutdown()

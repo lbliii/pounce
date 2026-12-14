@@ -77,7 +77,7 @@ def build_ws_scope(
     scope.pop("method", None)
     scope["subprotocols"] = subprotocols
     if state is not None:
-        scope["state"] = state
+        scope["state"] = state.copy()
     return scope
 
 

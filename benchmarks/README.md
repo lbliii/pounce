@@ -4,6 +4,67 @@ Throughput, memory, and streaming stress tests for pounce.
 
 ## Quick Start
 
+### Worker fairness and stream recovery
+
+Use free-threaded CPython 3.14 with the GIL disabled. The generated
+round trips vary request chunks, response boundaries and connection reuse.
+The worker check parks an unused browser connection and idle readers while
+other clients request pages, then verifies per-connection limits and shutdown.
+
+```bash
+PYTHON_GIL=0 uv run pytest -q tests/integration/test_worker_admission.py tests/integration/test_stream_roundtrip.py
+PYTHON_GIL=0 POUNCE_SSE_CYCLES=2 uv run pytest -q -s -m benchmark benchmarks/test_sse_stress.py
+```
+
+Stream recovery runs two waves on pull requests and 120 on the nightly or
+manual workflow. Each wave holds 100 streams for ten seconds on the same two
+async workers alongside pipelined uploads, cancelled readers, reconnects and
+short requests. Each stream must deliver ordered ticks. Before the next wave
+the active slot count must reach zero and the open descriptor count must
+return to baseline. The workflow saves the seed and per-wave JSON lines.
+Replay a failure by setting `POUNCE_RECOVERY_SEED` to the recorded integer
+and passing the same value to pytest via `--hypothesis-seed`. Set
+`POUNCE_RECOVERY_LOG` to a fresh path to record first-event p99, active slots,
+descriptors, peak RSS and Linux current RSS since the first wave. The RSS bound
+covers the combined client and server process. The test exercises direct
+async workers, so it cannot establish capacity for the sync handoff pool.
+
+For comparisons, match the workload, interpreter, GIL mode, worker count,
+driver and connection count. Record the actual server mode and optional HTTP
+and event-loop implementations. A single Pounce worker uses the async path.
+Use separate trials for HTTP/1.1 throughput and mixed stream recovery.
+
+### Free-threaded scaling checks
+
+Use a dedicated Linux host with fixed memory and CPU quotas. Pick available
+CPU IDs for separate load and server processes. This example assigns two
+cores to the driver and eight to each server. Run the same command in each
+checkout and keep the output files separate.
+
+```bash
+PYTHON_GIL=0 uv run --python 3.14t --isolated --no-project --with . \
+  --with psutil==7.2.2 --with uvicorn==0.56.0 --with h11==0.16.0 \
+  taskset -c 8-9 python -m benchmarks.scaling_profile --server-cpus 0-7 \
+  --servers pounce pounce-async uvicorn --workers 1 2 4 8 \
+  --duration 30 --repeat 5 --rate 500 --connections 16 > scaling.jsonl
+```
+
+Omit both `taskset -c 8-9` and `--server-cpus 0-7` for a portable smoke run.
+The driver rotates server order, alternates worker count order and uses a
+second of warmup. Every forum page must return HTTP 200 and the expected
+bytes. The first line records the build, source digest, packages and settings.
+Each sample reports correct responses per wall and server CPU second, p99
+from the scheduled request time, errors, drops and sampled process-tree RSS.
+RSS sums can count shared pages multiple times. A separate phase measures
+scheduled p99 for the complete one-event response at 100 requests per second.
+Use the recovery test for first-event latency on sustained streams.
+
+Compare medians and ranges by worker count and mode. Discard samples with
+errors, missing telemetry or worker turnover. The driver exits nonzero on
+these conditions. Fixed-rate loopback data describes the chosen load only.
+Use the saturation runner and a separate load host before publishing capacity
+claims. The JSON lines are local diagnostics outside the release artifact schema.
+
 ### Automated Benchmark Suite (Phase 4)
 
 The benchmark runner starts pounce, drives load with wrk or hey, and captures
@@ -287,7 +348,7 @@ uv run pytest benchmarks/ -m benchmark -v -s
 | Thread worker memory | `test_memory.py` | RSS with 4 thread workers (shared interpreter) |
 | Process worker memory | `test_memory.py` | RSS with 4 process workers (forked) |
 | Thread vs process comparison | `test_memory.py` | Thread mode doesn't blow up RSS |
-| SSE stress test | `test_sse_stress.py` | 100 concurrent streams held 10s, no memory leak |
+| SSE stress test | `test_sse_stress.py` | 100 concurrent streams with ordered ticks through 10s and bounded peak RSS growth |
 | Chirp compatibility | `test_chirp_compat.py` | Chirp App serves via pounce Worker (skips if chirp not installed) |
 
 ## Manual Benchmarks (wrk / hey)

@@ -1,0 +1,1 @@
+Sync workers now continue an unexpected streaming response or early hint without invoking the application twice. Streaming and WebSocket connections count toward their original worker's connection limit until they close. A timed-out write releases the connection slot even if the client keeps its socket open.

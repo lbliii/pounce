@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING
 from pounce._errors import RequestTimeoutError
 from pounce._health import build_health_response
 from pounce._timeouts import drain_with_timeout
+from pounce.transport import close_writer
 
 if TYPE_CHECKING:
     import socket
@@ -230,10 +231,7 @@ async def write_drain_503_async(
 
     # Closing is unconditional: a failed drain must not leave the transport for
     # event-loop finalization, where free-threaded shutdown can race its cleanup.
-    writer.close()
-    # A peer reset may surface again while the transport finishes closing.
-    with contextlib.suppress(OSError, RequestTimeoutError):
-        await writer.wait_closed()
+    await close_writer(writer, timeout)
 
 
 async def write_drain_response_async(
@@ -257,6 +255,4 @@ async def write_drain_response_async(
         writer.write(response)
         await drain_with_timeout(writer, config.write_timeout)
 
-    writer.close()
-    with contextlib.suppress(OSError, RequestTimeoutError):
-        await writer.wait_closed()
+    await close_writer(writer, config.write_timeout)

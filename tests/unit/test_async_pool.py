@@ -365,6 +365,52 @@ class TestHandoffDispatch:
 
 
 class TestServeLoop:
+    @pytest.mark.asyncio
+    async def test_idle_loop_wakes_from_worker_threads_and_rearms(self) -> None:
+        # No external watchdog. Every arrival and shutdown must wake the
+        # consumer directly, independent of timer granularity or machine load.
+        pool = AsyncPool(ServerConfig(compression=False), _echo_app)
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            serving = tasks.create_task(pool._serve())
+            for wave in range(3):
+                while pool._waiter is None:
+                    await asyncio.sleep(0)
+                with contextlib.ExitStack() as stack:
+                    clients = []
+                    handoffs = []
+                    for i in range(8):
+                        server, client = socket.socketpair()
+                        stack.enter_context(server)
+                        stack.enter_context(client)
+                        server.setblocking(False)
+                        clients.append(client)
+                        handoffs.append(_streaming_handoff(server, body=f"{wave}-{i}".encode()))
+                    await asyncio.gather(
+                        *(asyncio.to_thread(pool.accept_handoff, h) for h in handoffs)
+                    )
+                    responses = await asyncio.gather(
+                        *(asyncio.to_thread(_drain_socket, c) for c in clients)
+                    )
+                    for i, response in enumerate(responses):
+                        assert f"hello-{wave}-{i}".encode() in response
+            await asyncio.to_thread(pool.request_shutdown)
+            await serving
+        assert pool._waiter is None
+        assert pool._queue.empty()
+        assert not pool._handoff_tasks
+
+    @pytest.mark.asyncio
+    async def test_arrival_before_idle_registration_cannot_be_lost(self) -> None:
+        pool = AsyncPool(ServerConfig(), _echo_app)
+        server, client = socket.socketpair()
+        with server, client:
+            handoff = _streaming_handoff(server)
+            pool.accept_handoff(handoff)
+            await asyncio.wait_for(pool._wait_for_handoff(), timeout=1)
+            assert pool._queue.get_nowait() is handoff
+            pool.request_shutdown()
+            await asyncio.wait_for(pool._wait_for_handoff(), timeout=1)
+
     def test_serve_starts_queued_handoff_then_retires(self) -> None:
         async def run() -> bytes:
             pool = AsyncPool(ServerConfig(compression=False, shutdown_timeout=1.0), _echo_app)
@@ -438,3 +484,30 @@ class TestDrain:
 
         out = asyncio.run(run())
         assert b"hello-late" in out
+
+
+def test_stream_disconnect_releases_subscription_and_keeps_state_local() -> None:
+    async def run() -> None:
+        state = {"owner": "worker"}
+        observed = []
+        subscribed = asyncio.Event()
+
+        async def app(scope: Scope, receive: Receive, send: Send) -> None:
+            scope["state"]["owner"] = "request"
+            observed.append((await receive())["type"])
+            subscribed.set()
+            observed.append((await receive())["type"])
+
+        pool = AsyncPool(ServerConfig(compression=False), app)
+        pool.set_lifespan_state(state)
+        server, client = socket.socketpair()
+        with server, client:
+            server.setblocking(False)
+            async with asyncio.timeout(2), asyncio.TaskGroup() as group:
+                group.create_task(pool._handle_streaming_handoff(_streaming_handoff(server)))
+                await subscribed.wait()
+                client.close()
+        assert observed == ["http.request", "http.disconnect"]
+        assert state == {"owner": "worker"}
+
+    asyncio.run(run())

@@ -356,7 +356,10 @@ class TestWSBridge:
             state=state,
         )
 
-        assert scope["state"] is state
+        assert scope["state"] is not state
+        assert scope["state"]["tenant_registry"] is state["tenant_registry"]
+        scope["state"]["request_marker"] = True
+        assert "request_marker" not in state
 
 
 class TestIsWebSocketUpgrade:

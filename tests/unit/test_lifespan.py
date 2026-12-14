@@ -81,10 +81,11 @@ class TestLifespanStartupTimeout:
 
     @pytest.mark.asyncio
     async def test_startup_timeout(self):
-        """App receives lifespan.startup then blocks; server times out and proceeds."""
+        """App receives lifespan.startup then blocks; server refuses readiness."""
         config = ServerConfig(startup_timeout=0.1)
-        async with run_lifespan(_slow_startup_app, config):
-            pass  # Startup will timeout — should not hang
+        with pytest.raises(LifespanError, match="startup timed out"):
+            async with run_lifespan(_slow_startup_app, config):
+                pytest.fail("Startup timeout must prevent readiness")
 
 
 class TestLifespanHappyPath:

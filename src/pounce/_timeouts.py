@@ -46,6 +46,9 @@ async def wait_for_write[T](
             "closing the connection",
             timeout,
         )
+        # close() alone queues a final flush, which can retain admission
+        # indefinitely when the peer has already stopped reading.
+        writer.transport.abort()
         writer.close()
         raise RequestTimeoutError(
             "Client did not accept response bytes within write_timeout.",

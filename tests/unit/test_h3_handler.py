@@ -233,7 +233,8 @@ class TestLifespanStateHandoff:
         task, _ = conn.stream_tasks[0]
         await asyncio.wait_for(task, timeout=1.0)
 
-        assert seen_scope["state"] is lifespan_state
+        assert seen_scope["state"] is not lifespan_state
+        assert seen_scope["state"]["tenant_registry"] is lifespan_state["tenant_registry"]
 
 
 class TestRouteConnection:

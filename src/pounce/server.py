@@ -53,6 +53,7 @@ from pounce.display import (
     resolve_display_config,
     suppress_lifecycle_render,
 )
+from pounce.executor import RequestExecutor
 from pounce.lifecycle import LifecycleCollector
 from pounce.logging import configure_logging
 from pounce.net.listener import (
@@ -367,6 +368,9 @@ class Server:
     ) -> None:
         """Async entry point for single-worker mode."""
         loop = asyncio.get_running_loop()
+        loop.set_default_executor(
+            RequestExecutor(max_workers=self._config.executor_threads_per_worker or None)
+        )
         self._loop = loop
         self._async_shutdown = asyncio.Event()
 
@@ -410,9 +414,13 @@ class Server:
             worker_id=0,
             ssl_context=self._ssl_context,
             lifecycle_collector=self._lifecycle_collector,
+            max_connections=self._config.max_connections,
         )
 
-        async with run_lifespan(self._app, self._config) as lifespan_state:
+        drain_deadline: float | None = None
+        async with run_lifespan(
+            self._app, self._config, shutdown_deadline=lambda: drain_deadline
+        ) as lifespan_state:
             # Set lifespan state on worker for request scope injection
             worker.set_lifespan_state(lifespan_state)
 
@@ -471,7 +479,7 @@ class Server:
                     ),
                 ) from hook_error
 
-            server = await worker._listen()
+            server = await worker.listen_after_startup()
 
             h3_task: asyncio.Task[None] | None = None
             if udp_sock is not None:
@@ -491,7 +499,7 @@ class Server:
                 # End keep-alive after the in-flight response. Without this,
                 # an SSE client that stays connected holds wait_closed() until
                 # shutdown_timeout even after the app finishes on drain.
-                worker._draining = True
+                worker.close_idle_connections()
                 timeout = self._config.shutdown_timeout
                 drain_deadline = asyncio.get_running_loop().time() + timeout
                 try:
@@ -541,23 +549,11 @@ class Server:
                             exc_info=True,
                         )
                     with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(server.wait_closed(), timeout=1.0)
+                        await asyncio.wait_for(
+                            server.wait_closed(), timeout=max(0.0, drain_deadline - loop.time())
+                        )
 
-                # Per-worker shutdown — clean up worker-scoped resources
-                try:
-                    await asyncio.wait_for(
-                        self._app(
-                            {"type": "pounce.worker.shutdown", "worker_id": 0, "generation": 0},
-                            _worker_lifecycle_receive,
-                            _worker_lifecycle_send,
-                        ),
-                        timeout=10.0,
-                    )
-                except TimeoutError:
-                    pass
-                except Exception:
-                    logger.exception("Worker shutdown hook failed")
-
+                await worker.finish_shutdown(drain_deadline)
                 self._loop = None
 
     # ------------------------------------------------------------------

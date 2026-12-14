@@ -1,7 +1,7 @@
 """
 SyncWorker — blocking I/O worker for request-response workloads.
 
-One request at a time per thread, no asyncio. On 3.14t, runs in a thread
+One active request per thread, with idle sockets parked in a selector. On 3.14t, runs in a thread
 with true parallelism. Handles HTTP/1.1 keep-alive in a tight recv/send loop.
 
 When the ASGI app returns a streaming response (more_body=True) or WebSocket
@@ -12,14 +12,17 @@ upgrade, raises NeedsAsyncError — the supervisor hands off to the async pool
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 import queue
+import selectors
 import socket
 import ssl
 import threading
 import time
-from collections.abc import Sequence
-from typing import Any, cast
+from collections import OrderedDict
+from collections.abc import Callable, Generator, Sequence
+from typing import Any, Literal, cast
 
 from pounce._compression import (
     CompressionDictionary,
@@ -44,11 +47,13 @@ from pounce._response_frame import (
 )
 from pounce._timing import elapsed_ms, monotonic_ns
 from pounce._types import ASGIApp
+from pounce.accept_distributor import CAPACITY_RESPONSE, ConnectionQueue
 from pounce.asgi import connection_peer, reset_connection_peer, set_connection_peer
 from pounce.asgi.bridge import is_streaming_response
-from pounce.asgi.sync_bridge import NeedsAsyncError, call_asgi_sync
+from pounce.asgi.sync_bridge import StreamContinuation, call_asgi_sync
 from pounce.async_pool import AsyncPool, StreamingHandoff, WebSocketHandoff
 from pounce.config import ServerConfig
+from pounce.executor import RequestExecutor
 from pounce.lifecycle import (
     ClientDisconnected,
     ConnectionCompleted,
@@ -132,11 +137,18 @@ class _RequestMeta:
     lowered, so no ``.lower()`` is needed on names.
     """
 
-    __slots__ = ("accept_encoding", "available_dictionary", "is_websocket", "wants_close")
+    __slots__ = (
+        "accept_encoding",
+        "available_dictionary",
+        "event_stream",
+        "is_websocket",
+        "wants_close",
+    )
 
     def __init__(self) -> None:
         self.wants_close: bool = False
         self.is_websocket: bool = False
+        self.event_stream = False
         self.accept_encoding: bytes | None = None
         self.available_dictionary: bytes | None = None
 
@@ -164,6 +176,8 @@ def _classify_request(request: RequestReceived) -> _RequestMeta:
                 has_upgrade_conn = True
         elif name == b"upgrade" and value.lower() == b"websocket":
             has_ws_upgrade = True
+        elif name == b"accept" and value.strip().lower() == b"text/event-stream":
+            meta.event_stream = True
         elif name == b"accept-encoding":
             meta.accept_encoding = value
         elif name == b"available-dictionary":
@@ -244,7 +258,7 @@ def _finalize_response_headers(
 
 
 class SyncWorker:
-    """Blocking I/O worker — one request at a time, no event loop.
+    """Blocking I/O worker with a thread-owned readiness selector.
 
     On 3.14t, runs in a thread with true parallelism. Handles HTTP/1.1
     keep-alive in a tight recv/send loop. Streaming and WebSocket require
@@ -266,9 +280,12 @@ class SyncWorker:
         "_generation",
         "_lifecycle",
         "_lifespan_state",
+        "_live_streams",
         "_logger",
+        "_max_connections",
         "_recv_buf",
         "_recv_buf_len",
+        "_replacement_gate",
         "_sock",
         "_ssl_context",
         "_startup_status_queue",
@@ -283,6 +300,7 @@ class SyncWorker:
         sock: socket.socket | None,
         *,
         worker_id: int = 0,
+        max_connections: int = 0,
         generation: int = 0,
         shutdown_event: threading.Event | None = None,
         ssl_context: ssl.SSLContext | None = None,
@@ -299,12 +317,17 @@ class SyncWorker:
         self._app = app
         self._sock = sock
         self._worker_id = worker_id
+        self._max_connections = max_connections
         self._generation = generation
         self._ext_shutdown = shutdown_event
         self._drain_event = threading.Event()
         self._ssl_context = ssl_context
         self._startup_status_queue = startup_status_queue
-        self._lifecycle: LifecycleCollector = lifecycle_collector or NoopCollector()
+        self._replacement_gate: threading.Event | None = None
+        self._live_streams: set[asyncio.Task[None]] = set()
+        self._lifecycle: LifecycleCollector = (
+            lifecycle_collector if lifecycle_collector is not None else NoopCollector()
+        )
         self._lifespan_state: dict[str, Any] = {}
         self._logger = logging.getLogger(f"pounce.sync_worker.{worker_id}")
         self._active_connections = 0
@@ -317,6 +340,11 @@ class SyncWorker:
     def set_lifespan_state(self, state: dict[str, Any]) -> None:
         """Set the lifespan state dict shared with all requests."""
         self._lifespan_state = state
+
+    def prepare_replacement(self, status_queue: Any, gate: threading.Event) -> None:
+        """Wait for the supervisor to admit a prepared generation."""
+        self._startup_status_queue = status_queue
+        self._replacement_gate = gate
 
     def start_draining(self) -> None:
         """Mark this worker as draining (stop accepting new connections)."""
@@ -338,6 +366,9 @@ class SyncWorker:
         poll_interval = 0.25
 
         runner = asyncio.Runner()
+        runner.get_loop().set_default_executor(
+            RequestExecutor(max_workers=self._config.executor_threads_per_worker or None)
+        )
         started = False
         try:
             startup_ok = runner.run(self._run_worker_startup_hook())
@@ -351,10 +382,15 @@ class SyncWorker:
                     "worker_startup_failure='shutdown' — signalling server shutdown",
                     self._worker_id,
                 )
-                if self._ext_shutdown is not None:
+                if self._ext_shutdown is not None and self._replacement_gate is None:
                     self._ext_shutdown.set()
                 return
             started = True
+            if self._replacement_gate is not None:
+                self._report_startup_status("prepared")
+                self._replacement_gate.wait()
+                if self._drain_event.is_set():
+                    return
             self._report_startup_status("serving")
             if self._conn_queue is not None:
                 self._run_from_queue(poll_interval, runner)
@@ -367,8 +403,20 @@ class SyncWorker:
                     "reload" if self._drain_event.is_set() and not full_shutdown else "shutdown"
                 )
                 runner.run(self._run_worker_draining_hook(reason))
+                if self._live_streams:
+                    runner.run(self._drain_live_streams())
                 runner.run(self._run_worker_shutdown_hook())
             runner.close()
+
+    async def _drain_live_streams(self) -> None:
+        """Finish loop-bound streams before retiring worker-local resources."""
+        if self._live_streams:
+            _, pending = await asyncio.wait(
+                tuple(self._live_streams), timeout=self._config.shutdown_timeout
+            )
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
 
     def _report_startup_status(self, status: str, detail: str | None = None) -> None:
         """Report initial startup state to the owning supervisor."""
@@ -456,12 +504,7 @@ class SyncWorker:
     def _run_from_queue(self, poll_interval: float, runner: asyncio.Runner) -> None:
         """Get connections from distributor queue (no thundering herd)."""
         assert self._conn_queue is not None
-        while not self._should_stop():
-            try:
-                conn, addr = self._conn_queue.get(timeout=poll_interval)
-            except queue.Empty:
-                continue
-            self._handle_connection(conn, cast("tuple[str, int]", addr), runner)
+        self._serve_ready(poll_interval, runner)
         # Drain (#104): on a FULL shutdown, any connection still sitting in the
         # shared queue was accepted by the distributor BEFORE drain began — the
         # client has already sent its request and is in-flight, so it must be
@@ -475,33 +518,145 @@ class SyncWorker:
     def _run_accept_loop(self, poll_interval: float, runner: asyncio.Runner) -> None:
         """Accept directly from socket (SO_REUSEPORT or single worker)."""
         assert self._sock is not None
-        self._sock.setblocking(True)
-        while not self._should_stop():
-            self._sock.settimeout(poll_interval)
-            try:
-                conn, addr = self._sock.accept()
-            except TimeoutError:
-                continue
-            except OSError:
-                if self._should_stop():
-                    break
-                raise
-            conn.setblocking(True)
-            if conn.family in (socket.AF_INET, socket.AF_INET6):
-                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            if self._ssl_context:
-                try:
-                    conn = self._ssl_context.wrap_socket(conn, server_side=True)
-                except ssl.SSLError:
-                    conn.close()
-                    continue
-            self._handle_connection(conn, addr, runner)
+        self._sock.settimeout(poll_interval)
+        self._serve_ready(poll_interval, runner)
         # Drain (issue #101): on a FULL shutdown, answer any client that races in
         # during the bounded grace window with an actionable 503 instead of a
         # silent drop. Bounded by shutdown_timeout so the worker thread still
         # exits. On a graceful RELOAD this is a no-op — the new generation owns
         # the listener (issue #102); see _drain_accept_window.
         self._drain_accept_window()
+
+    def _accept_one(self) -> tuple[socket.socket, tuple[str, int]] | None:
+        if self._conn_queue is not None:
+            try:
+                conn, addr = self._conn_queue.get_nowait()
+            except queue.Empty:
+                return None  # Another worker won the race.
+            return conn, cast("tuple[str, int]", addr)
+        assert self._sock is not None
+        try:
+            conn, addr = self._sock.accept()
+        except TimeoutError:
+            return None
+        except OSError:
+            if self._should_stop():
+                return None
+            raise
+        conn.setblocking(True)
+        if conn.family in (socket.AF_INET, socket.AF_INET6):
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        if self._ssl_context:
+            try:
+                conn = self._ssl_context.wrap_socket(conn, server_side=True)
+            except ssl.SSLError:
+                conn.close()
+                return None
+        return conn, addr
+
+    @staticmethod
+    async def _wait_with_streams(selector: selectors.BaseSelector, timeout: float) -> None:
+        """Let the worker loop service streams until the sync selector wakes."""
+        # Both kqueue and epoll are pollable. Plain select has no descriptor.
+        fileno = getattr(selector, "fileno", None)
+        if fileno is None:
+            await asyncio.sleep(min(timeout, 0.005))
+            return
+        loop = asyncio.get_running_loop()
+        ready = asyncio.Event()
+        fd = fileno()
+        loop.add_reader(fd, ready.set)
+        try:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(timeout):
+                    await ready.wait()
+        finally:
+            loop.remove_reader(fd)
+
+    def _serve_ready(self, poll_interval: float, runner: asyncio.Runner) -> None:
+        """Park idle keep-alives without migrating requests between threads.
+
+        Only this thread touches the selector, generators and receive buffer.
+        A connection yields only at an empty buffer. Each resume restores its
+        own Context (including Unix peer identity). A fixed idle interval
+        means the least recently parked connection always expires first.
+        """
+        if self._should_stop():
+            return
+        source = self._sock
+        if isinstance(self._conn_queue, ConnectionQueue):
+            source = self._conn_queue.reader
+        elif self._conn_queue is not None:
+            # Plain injected queues have no descriptor to wake the selector.
+            source = None
+            poll_interval = min(poll_interval, 0.01)
+        type Sessions = OrderedDict[
+            socket.socket, tuple[float, contextvars.Context, Generator[None]]
+        ]
+        pending: Sessions = OrderedDict()
+        parked: Sessions = OrderedDict()
+        with selectors.DefaultSelector() as selector:
+            if source is not None:
+                selector.register(source, selectors.EVENT_READ)
+            try:
+                while not self._should_stop():
+                    wait = poll_interval
+                    for group in (pending, parked):
+                        while group:
+                            oldest = next(iter(group))
+                            deadline, ctx, session = group[oldest]
+                            left = deadline - time.monotonic()
+                            if left > 0:
+                                wait = min(wait, left)
+                                break
+                            selector.unregister(oldest)
+                            del group[oldest]
+                            ctx.run(session.close)
+                    if self._live_streams:
+                        # Run the original producers during the idle wait.
+                        runner.run(self._wait_with_streams(selector, wait))
+                        wait = 0
+                    ready: list[object] = [key.fileobj for key, _ in selector.select(wait)]
+                    if source is None:
+                        ready.append(None)
+                    for item in ready:
+                        if self._should_stop():
+                            break
+                        if item is source:
+                            accepted = self._accept_one()
+                            if accepted is None:
+                                continue
+                            conn, addr = accepted
+                            ctx = contextvars.copy_context()
+                            session = self._connection_session(conn, addr, runner, park_first=True)
+                            group = pending
+                            timeout = self._config.header_timeout
+                        else:
+                            conn = cast("socket.socket", item)
+                            selector.unregister(conn)
+                            _, ctx, session = (pending if conn in pending else parked).pop(conn)
+                            group = parked
+                            timeout = self._config.keep_alive_timeout
+                        try:
+                            ctx.run(next, session)
+                        except StopIteration:
+                            continue
+                        group[conn] = time.monotonic() + timeout, ctx, session
+                        selector.register(conn, selectors.EVENT_READ)
+                # A first request may have left the distributor queue just
+                # before shutdown. Preserve the same pre-drain guarantee as
+                # _drain_pending_queue for already readable sockets only.
+                if pending and self._ext_shutdown and self._ext_shutdown.is_set():
+                    deadline = time.monotonic() + self._config.shutdown_timeout
+                    for key, _ in selector.select(0):
+                        conn = cast("socket.socket", key.fileobj)
+                        if conn in pending and time.monotonic() < deadline:
+                            _, ctx, session = pending[conn]
+                            ctx.run(next, session, None)
+            finally:
+                for group in (pending, parked):
+                    for _, ctx, session in group.values():
+                        ctx.run(session.close)
 
     def _drain_pending_queue(self, runner: asyncio.Runner) -> None:
         """Serve in-flight queued connections on a FULL shutdown; never reset them.
@@ -613,6 +768,18 @@ class SyncWorker:
         self, conn: socket.socket, addr: tuple[str, int], runner: asyncio.Runner
     ) -> None:
         """Handle a single TCP connection through request-response cycles."""
+        for _ in self._connection_session(conn, addr, runner):
+            # During final queue drain no selector owns this connection.
+            continue
+
+    def _connection_session(
+        self,
+        conn: socket.socket,
+        addr: tuple[str, int],
+        runner: asyncio.Runner,
+        *,
+        park_first: bool = False,
+    ) -> Generator[None]:
         peer_token = None
         if self._config.uds is not None:
             # Unix-socket peer credentials (pounce#334): read once at accept,
@@ -627,19 +794,31 @@ class SyncWorker:
             self._active_connections += 1
         handed_off = False
         try:
-            handed_off = self._handle_connection_impl(conn, addr, runner)
+            if self._max_connections and self._active_connection_count() > self._max_connections:
+                conn.settimeout(self._config.write_timeout)
+                with contextlib.suppress(OSError):
+                    conn.sendall(CAPACITY_RESPONSE)
+                return
+            if park_first and not (isinstance(conn, ssl.SSLSocket) and conn.pending()):
+                # Browsers can open speculative connections without sending a request.
+                yield
+            handed_off = yield from self._handle_connection_impl(conn, addr, runner)
         finally:
-            with self._conn_lock:
-                self._active_connections -= 1
             if not handed_off:
+                self._release_connection()
                 with contextlib.suppress(OSError, ConnectionError):
                     conn.close()
             if peer_token is not None:
                 reset_connection_peer(peer_token)
 
+    def _release_connection(self) -> None:
+        """Release admission on this thread or the receiving pool thread."""
+        with self._conn_lock:
+            self._active_connections -= 1
+
     def _handle_connection_impl(
         self, conn: socket.socket, addr: tuple[str, int], runner: asyncio.Runner
-    ) -> bool:
+    ) -> Generator[None, None, bool]:
         """Inner connection handling. Returns True if handed off to async pool."""
         self._recv_buf_len = 0  # Reset buffer state for new connection
         conn.settimeout(self._config.header_timeout)
@@ -650,6 +829,28 @@ class SyncWorker:
 
         keep_alive_timeout = self._config.keep_alive_timeout
         close_reason = "complete"
+        handed_off = False
+
+        def record_completion() -> None:
+            self._lifecycle.record(
+                ConnectionCompleted(
+                    connection_id=conn_id,
+                    worker_id=self._worker_id,
+                    requests_served=request_count,
+                    total_bytes_sent=0,
+                    duration_ms=round((lifecycle_ns() - conn_start) / 1_000_000, 1),
+                    reason=close_reason,
+                    timestamp_ns=lifecycle_ns(),
+                )
+            )
+
+        def release_handoff() -> None:
+            # May run on the pool thread. Connection metadata is fixed at
+            # handoff and the worker only resumes its accept loop afterwards.
+            try:
+                record_completion()
+            finally:
+                self._release_connection()
 
         try:
             while True:
@@ -662,6 +863,15 @@ class SyncWorker:
                 # also force ``Connection: close`` so we never loop here again.
                 if request_count > 0 and self._ext_shutdown and self._ext_shutdown.is_set():
                     break
+
+                if (
+                    request_count
+                    and not self._recv_buf_len
+                    and not (isinstance(conn, ssl.SSLSocket) and conn.pending())
+                ):
+                    yield
+                    # Another session may have left buffered bytes on close.
+                    self._recv_buf_len = 0
 
                 # First request uses header_timeout; subsequent use keep_alive_timeout
                 timeout = self._config.header_timeout if request_count == 0 else keep_alive_timeout
@@ -682,225 +892,26 @@ class SyncWorker:
                 # request-input deadlines.
                 conn.settimeout(self._config.write_timeout)
 
-                meta = _classify_request(request)
-                close_after = meta.wants_close
-                # Drain (issue #100): once the supervisor signals drain via
-                # _drain_event, finish this in-flight request but force the
-                # connection closed so the keep-alive loop exits and is_idle()
-                # can return True well before reload_timeout. All response
-                # branches below derive conn_header from close_after, so this
-                # single flag makes health/dictionary/ASGI/fused paths all
-                # emit ``Connection: close`` and break.
-                if self._drain_event.is_set():
-                    close_after = True
                 request_count += 1
-                request_start = monotonic_ns()
-                self._lifecycle.record(
-                    RequestStarted(
-                        connection_id=conn_id,
-                        worker_id=self._worker_id,
-                        method=request.method.decode("ascii", errors="replace"),
-                        path=request.target.decode("ascii", errors="replace"),
-                        http_version=request.http_version,
-                        timestamp_ns=request_start,
-                    )
-                )
-
-                if meta.is_websocket:
-                    if self._async_pool:
-                        self._async_pool.accept_handoff(
-                            WebSocketHandoff(
-                                conn=conn,
-                                request=request,
-                                client=client,
-                                server=server,
-                                scope={},
-                                peer=connection_peer(),
-                            )
-                        )
-                        return True
-                    self._send_error(
-                        conn,
-                        501,
-                        "WebSocket requires worker_mode=async",
-                        code="POUNCE_WORKER_WEBSOCKET_NEEDS_ASYNC",
-                        hint="Set worker_mode='async' or enable the async handoff pool.",
-                    )
-                    break
-
-                # Connection header: close only when client asks or max_requests hit
-                at_limit = max_requests > 0 and request_count >= max_requests
-                conn_header = b"close" if (close_after or at_limit) else b"keep-alive"
-
-                # Fused sync path: try SyncApp.handle_sync() before ASGI.
-                # This bypasses h11 entirely (raw serialization), so we always
-                # close the connection — h11 state can't be recycled.
-                if self._sync_app is not None:
-                    target = request.target
-                    parts = target.split(b"?", 1)
-                    path_bytes = parts[0]
-                    query_bytes = parts[1] if len(parts) > 1 else b""
-                    raw_req = RawRequest(
-                        method=request.method,
-                        path=path_bytes,
-                        query_string=query_bytes,
-                        headers=request.headers,
-                        body=body,
-                        client=client,
-                        server=server,
-                        http_version=request.http_version,
-                    )
-                    raw_resp = self._sync_app.handle_sync(raw_req)
-                    if raw_resp is not None:
-                        # Fast path: direct response, no asyncio, bypass h11.
-                        target_str = request.target.decode("ascii", errors="replace")
-                        compressor, dictionary = negotiate_compressor_from_meta(
-                            self._config,
-                            meta.accept_encoding,
-                            meta.available_dictionary,
-                            request_target=target_str,
-                        )
-                        headers_list, body_out = _finalize_response_headers(
-                            raw_resp.headers,
-                            raw_resp.body,
-                            compressor,
-                            dictionary,
-                            self._config,
-                            apply_min_size=True,
-                        )
-                        # Advertise dictionaries for matching paths (RFC 9842)
-                        if self._config.compression_dictionaries:
-                            headers_list.extend(
-                                use_as_dictionary_headers(
-                                    self._config.compression_dictionaries,
-                                    target_str,
-                                )
-                            )
-                        headers_list.append((b"connection", b"close"))
-                        self._serialize_send_and_log(
-                            conn,
-                            raw_resp.status,
-                            headers_list,
-                            body_out,
-                            conn_id=conn_id,
-                            request_start=request_start,
-                            http_version=request.http_version,
-                            record_method=request.method.decode("ascii", errors="replace"),
-                            log_method=request.method.decode("ascii", errors="replace"),
-                            log_path=path_bytes.decode("ascii", errors="replace"),
-                            client_str=client_str,
-                        )
-                        break
-
-                scope, request_id = prepare_request(
-                    request, self._config, client, server, self._lifespan_state
-                )
-                scope.setdefault("extensions", {})["pounce.worker"] = {
-                    "version": 1,
-                    "worker_id": self._worker_id,
-                    "generation": self._generation,
-                }
-                scope.setdefault("extensions", {})["pounce.inline_sync"] = True
-
-                builtin = maybe_build_builtin_response(
-                    self._config,
-                    request.method,
-                    scope["path"],
-                    worker_id=self._worker_id,
-                    active_connections=self._active_connection_count,
-                    draining=self._drain_event.is_set,
-                )
-                if builtin is not None:
-                    self._serve_builtin(
-                        conn,
-                        scope["path"],
-                        conn_header,
-                        builtin,
-                        request_method=request.method,
-                        conn_id=conn_id,
-                        request_start=request_start,
-                        http_version=request.http_version,
-                        client_str=client_str,
-                        request_id=request_id,
-                    )
-                    if close_after or at_limit:
-                        break
-                    continue
-
-                try:
-                    response = call_asgi_sync(
-                        cast("ASGIApp", self._app),
-                        scope,
-                        body,
-                        runner=runner,
-                    )
-                except NeedsAsyncError:
-                    if self._streaming_handoff(conn, scope, body, request_id, conn_id):
-                        return True
-                    break
-                except Exception:
-                    self._logger.exception("ASGI app error")
-                    self._send_error(
-                        conn,
-                        500,
-                        "Internal Server Error",
-                        code="POUNCE_APP_E",
-                        hint="Check worker logs for the application traceback.",
-                    )
-                    break
-                if response.needs_async:
-                    if self._streaming_handoff(conn, scope, body, request_id, conn_id):
-                        return True
-                    break
-
-                # Negotiate compression using pre-extracted accept-encoding.
-                # apply_min_size=False: the sync-ASGI bridge already governs
-                # sub-threshold bodies, so this path historically compresses
-                # regardless of compression_min_size (parity preserved).
-                target_str = request.target.decode("ascii", errors="replace")
-                asgi_compressor, asgi_dictionary = negotiate_compressor_from_meta(
-                    self._config,
-                    meta.accept_encoding,
-                    meta.available_dictionary,
-                    request_target=target_str,
-                )
-                headers, body_out = _finalize_response_headers(
-                    response.headers,
-                    response.body,
-                    asgi_compressor,
-                    asgi_dictionary,
-                    self._config,
-                    apply_min_size=False,
-                )
-                if request_id:
-                    headers.append((b"x-request-id", request_id.encode("latin-1")))
-                # Advertise dictionaries for matching paths (RFC 9842)
-                if self._config.compression_dictionaries:
-                    headers.extend(
-                        use_as_dictionary_headers(
-                            self._config.compression_dictionaries,
-                            target_str,
-                        )
-                    )
-                headers.append((b"connection", conn_header))
-
-                # Bypass h11 for response serialization — raw bytes are faster
-                self._serialize_send_and_log(
+                outcome = self._dispatch_request(
                     conn,
-                    response.status,
-                    headers,
-                    body_out,
-                    conn_id=conn_id,
-                    request_start=request_start,
-                    http_version=request.http_version,
-                    record_method=scope.get("method", "unknown"),
-                    log_method=scope["method"],
-                    log_path=scope["path"],
-                    client_str=client_str,
-                    request_id=request_id,
+                    runner,
+                    request,
+                    body,
+                    client,
+                    server,
+                    client_str,
+                    conn_id,
+                    release_handoff=release_handoff,
+                    at_limit=max_requests > 0 and request_count >= max_requests,
                 )
-
-                if close_after or at_limit:
+                # Park only connection state. A previous upload or response
+                # must not remain live during the next idle window.
+                del request, body
+                if outcome == "handoff":
+                    handed_off = True
+                    return True
+                if outcome == "close":
                     break
         except TimeoutError:
             close_reason = "write_timeout"
@@ -920,18 +931,255 @@ class SyncWorker:
                 )
             )
         finally:
+            if not handed_off:
+                record_completion()
+        return False
+
+    def _dispatch_request(
+        self,
+        conn: socket.socket,
+        runner: asyncio.Runner,
+        request: RequestReceived,
+        body: bytes,
+        client: tuple[str, int],
+        server: tuple[str, int],
+        client_str: str,
+        conn_id: int,
+        *,
+        release_handoff: Callable[[], None],
+        at_limit: bool,
+    ) -> Literal["handoff", "close", "reuse"]:
+        """Serve one parsed request without retaining its frame on idle sockets."""
+        meta = _classify_request(request)
+        close_after = meta.wants_close
+        # Drain (issue #100): once the supervisor signals drain via
+        # _drain_event, finish this in-flight request but force the
+        # connection closed so the keep-alive loop exits and is_idle()
+        # can return True well before reload_timeout. All response
+        # branches below derive conn_header from close_after, so this
+        # single flag makes health/dictionary/ASGI/fused paths all
+        # emit ``Connection: close`` and break.
+        if self._should_stop():
+            close_after = True
+        request_start = monotonic_ns()
+        if type(self._lifecycle) is not NoopCollector:
             self._lifecycle.record(
-                ConnectionCompleted(
+                RequestStarted(
                     connection_id=conn_id,
                     worker_id=self._worker_id,
-                    requests_served=request_count,
-                    total_bytes_sent=0,
-                    duration_ms=round((lifecycle_ns() - conn_start) / 1_000_000, 1),
-                    reason=close_reason,
-                    timestamp_ns=lifecycle_ns(),
+                    method=request.method.decode("ascii", errors="replace"),
+                    path=request.target.decode("ascii", errors="replace"),
+                    http_version=request.http_version,
+                    timestamp_ns=request_start,
                 )
             )
-        return False
+
+        if meta.is_websocket:
+            if self._async_pool:
+                self._async_pool.accept_handoff(
+                    WebSocketHandoff(
+                        conn=conn,
+                        request=request,
+                        client=client,
+                        server=server,
+                        scope={},
+                        peer=connection_peer(),
+                        release=release_handoff,
+                    )
+                )
+                return "handoff"
+            self._send_error(
+                conn,
+                501,
+                "WebSocket requires worker_mode=async",
+                code="POUNCE_WORKER_WEBSOCKET_NEEDS_ASYNC",
+                hint="Set worker_mode='async' or enable the async handoff pool.",
+            )
+            return "close"
+
+        # Connection header: close only when client asks or max_requests hit
+        conn_header = b"close" if (close_after or at_limit) else b"keep-alive"
+
+        # Fused sync path: try SyncApp.handle_sync() before ASGI.
+        # This bypasses h11 entirely (raw serialization), so we always
+        # close the connection — h11 state can't be recycled.
+        if self._sync_app is not None:
+            target = request.target
+            parts = target.split(b"?", 1)
+            path_bytes = parts[0]
+            query_bytes = parts[1] if len(parts) > 1 else b""
+            raw_req = RawRequest(
+                method=request.method,
+                path=path_bytes,
+                query_string=query_bytes,
+                headers=request.headers,
+                body=body,
+                client=client,
+                server=server,
+                http_version=request.http_version,
+            )
+            raw_resp = self._sync_app.handle_sync(raw_req)
+            if raw_resp is not None:
+                # Fast path: direct response, no asyncio, bypass h11.
+                target_str = request.target.decode("ascii", errors="replace")
+                compressor, dictionary = negotiate_compressor_from_meta(
+                    self._config,
+                    meta.accept_encoding,
+                    meta.available_dictionary,
+                    request_target=target_str,
+                )
+                headers_list, body_out = _finalize_response_headers(
+                    raw_resp.headers,
+                    raw_resp.body,
+                    compressor,
+                    dictionary,
+                    self._config,
+                    apply_min_size=True,
+                )
+                # Advertise dictionaries for matching paths (RFC 9842)
+                if self._config.compression_dictionaries:
+                    headers_list.extend(
+                        use_as_dictionary_headers(
+                            self._config.compression_dictionaries,
+                            target_str,
+                        )
+                    )
+                headers_list.append((b"connection", b"close"))
+                self._serialize_send_and_log(
+                    conn,
+                    raw_resp.status,
+                    headers_list,
+                    body_out,
+                    conn_id=conn_id,
+                    request_start=request_start,
+                    http_version=request.http_version,
+                    record_method=request.method.decode("ascii", errors="replace"),
+                    log_method=request.method.decode("ascii", errors="replace"),
+                    log_path=path_bytes.decode("ascii", errors="replace"),
+                    client_str=client_str,
+                )
+                return "close"
+
+        scope, request_id = prepare_request(
+            request, self._config, client, server, self._lifespan_state
+        )
+        scope.setdefault("extensions", {})["pounce.worker"] = {
+            "version": 1,
+            "worker_id": self._worker_id,
+            "generation": self._generation,
+        }
+
+        builtin = maybe_build_builtin_response(
+            self._config,
+            request.method,
+            scope["path"],
+            worker_id=self._worker_id,
+            active_connections=self._active_connection_count,
+            draining=self._drain_event.is_set,
+        )
+        if builtin is not None:
+            self._serve_builtin(
+                conn,
+                scope["path"],
+                conn_header,
+                builtin,
+                request_method=request.method,
+                conn_id=conn_id,
+                request_start=request_start,
+                http_version=request.http_version,
+                client_str=client_str,
+                request_id=request_id,
+            )
+            return "close" if close_after or at_limit else "reuse"
+
+        # A browser EventSource advertises its intent before dispatch.
+        # Avoid executing the subscription once here and again in the pool.
+        if (
+            meta.event_stream
+            and request.method == b"GET"
+            and self._async_pool is not None
+            and not isinstance(conn, ssl.SSLSocket)
+        ):
+            return (
+                "handoff"
+                if self._streaming_handoff(conn, scope, body, request_id, conn_id, release_handoff)
+                else "close"
+            )
+
+        scope["extensions"]["pounce.inline_sync"] = True
+        try:
+            response = call_asgi_sync(
+                cast("ASGIApp", self._app),
+                scope,
+                body,
+                runner=runner,
+                preserve_stream=self._async_pool is not None,
+            )
+        except Exception:
+            self._logger.exception("ASGI app error")
+            self._send_error(
+                conn,
+                500,
+                "Internal Server Error",
+                code="POUNCE_APP_E",
+                hint="Check worker logs for the application traceback.",
+            )
+            return "close"
+        if response.needs_async:
+            if self._streaming_handoff(
+                conn, scope, body, request_id, conn_id, release_handoff, response.continuation
+            ):
+                return "handoff"
+            return "close"
+
+        # Negotiate compression using pre-extracted accept-encoding.
+        # apply_min_size=False: the sync-ASGI bridge already governs
+        # sub-threshold bodies, so this path historically compresses
+        # regardless of compression_min_size (parity preserved).
+        target_str = request.target.decode("ascii", errors="replace")
+        asgi_compressor, asgi_dictionary = negotiate_compressor_from_meta(
+            self._config,
+            meta.accept_encoding,
+            meta.available_dictionary,
+            request_target=target_str,
+        )
+        headers, body_out = _finalize_response_headers(
+            response.headers,
+            response.body,
+            asgi_compressor,
+            asgi_dictionary,
+            self._config,
+            apply_min_size=False,
+        )
+        if request_id:
+            headers.append((b"x-request-id", request_id.encode("latin-1")))
+        # Advertise dictionaries for matching paths (RFC 9842)
+        if self._config.compression_dictionaries:
+            headers.extend(
+                use_as_dictionary_headers(
+                    self._config.compression_dictionaries,
+                    target_str,
+                )
+            )
+        headers.append((b"connection", conn_header))
+
+        # Bypass h11 for response serialization — raw bytes are faster
+        self._serialize_send_and_log(
+            conn,
+            response.status,
+            headers,
+            body_out,
+            conn_id=conn_id,
+            request_start=request_start,
+            http_version=request.http_version,
+            record_method=scope.get("method", "unknown"),
+            log_method=scope["method"],
+            log_path=scope["path"],
+            client_str=client_str,
+            request_id=request_id,
+        )
+
+        return "close" if close_after or at_limit else "reuse"
 
     def _streaming_handoff(
         self,
@@ -940,6 +1188,8 @@ class SyncWorker:
         body: bytes,
         request_id: str | None,
         connection_id: int,
+        release_handoff: Callable[[], None],
+        continuation: StreamContinuation | None = None,
     ) -> bool:
         """Hand a streaming response off to the async pool, or send 501.
 
@@ -948,7 +1198,7 @@ class SyncWorker:
         should break the keep-alive loop).
         """
         if self._async_pool:
-            self._async_pool.accept_handoff(
+            local_task = self._async_pool.accept_handoff(
                 StreamingHandoff(
                     conn=conn,
                     scope=scope,
@@ -956,8 +1206,13 @@ class SyncWorker:
                     request_id=request_id,
                     worker_id=self._worker_id,
                     connection_id=connection_id,
+                    continuation=continuation,
+                    release=release_handoff,
                 )
             )
+            if local_task is not None:
+                self._live_streams.add(local_task)
+                local_task.add_done_callback(self._live_streams.discard)
             return True
         self._send_error(
             conn,
@@ -1102,6 +1357,8 @@ class SyncWorker:
             raise
         except OSError:
             conn.sendall(head + body_bytes)
+        if type(self._lifecycle) is NoopCollector and not self._config.access_log:
+            return
         duration = elapsed_ms(request_start)
         self._lifecycle.record(
             ResponseCompleted(

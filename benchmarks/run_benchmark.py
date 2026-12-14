@@ -693,13 +693,14 @@ def _run_hey(
         str(connections),
         "-m",
         method,
-        url,
     ]
     if body_size and method == "POST":
         # Generate a body of the specified size
         cmd.extend(["-d", "x" * int(body_size)])
 
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=duration + 30)
+    # hey stops parsing options at the positional URL.
+    cmd.append(url)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=duration + 30, check=True)
     parsed = _parse_hey_output(result.stdout)
     parsed["load_tool_stdout"] = result.stdout
     parsed["load_tool_stderr"] = result.stderr
@@ -788,37 +789,27 @@ def _parse_hey_output(output: str) -> dict:
         "errors": 0,
     }
 
+    in_errors = False
     for line in output.splitlines():
         line = line.strip()
-
         if line.startswith("Requests/sec:"):
             result["req_per_sec"] = float(line.split(":")[1].strip())
-
-        if line.startswith("Average:"):
+        elif line.startswith("Average:"):
             val = float(line.split(":")[1].strip().removesuffix("secs").strip())
             result["avg_latency_ms"] = val * 1000
-
-        if "50%" in line and "in" not in line:
-            parts = line.split()
-            if len(parts) >= 2:
-                result["p50_latency_ms"] = float(parts[1]) * 1000
-
-        if "99%" in line and "in" not in line:
-            parts = line.split()
-            if len(parts) >= 2:
-                result["p99_latency_ms"] = float(parts[1]) * 1000
-
-        m = re.match(r"\s*(\d+) responses", line)
-        if m:
-            result["total_requests"] = int(m.group(1))
-
-        if "Status code distribution" not in line and "[200]" in line:
-            m2 = re.search(r"\[200\]\s+(\d+)", line)
-            if m2:
-                result["total_requests"] = int(m2.group(1))
-
-        if "Error distribution" in line:
-            result["errors"] = 1  # Mark that errors exist
+        elif line.startswith("Error distribution"):
+            in_errors = True
+        elif in_errors:
+            if error := re.match(r"\[(\d+)\]", line):
+                result["errors"] += int(error[1])
+        elif latency := re.match(r"(50|99)%{1,2}\s+(?:in\s+)?([\d.]+)", line):
+            # Versions of hey print "50%", "50% in" or "50%% in".
+            result[f"p{latency[1]}_latency_ms"] = float(latency[2]) * 1000
+        elif status := re.match(r"\[(\d{3})\]\s+(\d+)\s+responses?", line):
+            count = int(status[2])
+            result["total_requests"] += count
+            if int(status[1]) >= 400:
+                result["errors"] += count
 
     return result
 
@@ -956,7 +947,11 @@ def print_markdown_table(results: list[BenchmarkResult]) -> None:
         print("\n### Throughput Ratios\n")
         for p in pounce_results:
             for comparison in comparison_results:
-                if p.workload == comparison.workload and p.workers == comparison.workers:
+                if (
+                    p.workload == comparison.workload
+                    and p.workers == comparison.workers
+                    and p.sample_index == comparison.sample_index
+                ):
                     ratio = (
                         p.req_per_sec / comparison.req_per_sec if comparison.req_per_sec > 0 else 0
                     )

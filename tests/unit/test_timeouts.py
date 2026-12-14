@@ -2,6 +2,7 @@
 
 import asyncio
 from typing import Any, cast
+from unittest.mock import Mock
 
 import pytest
 
@@ -35,6 +36,7 @@ async def test_h3_receive_uses_request_body_timeout() -> None:
 async def test_write_timeout_closes_slow_peer_with_stable_code() -> None:
     class SlowWriter:
         closed = False
+        transport = Mock(spec=asyncio.Transport)
 
         async def drain(self) -> None:
             await asyncio.Event().wait()
@@ -48,3 +50,4 @@ async def test_write_timeout_closes_slow_peer_with_stable_code() -> None:
 
     assert caught.value.code == "POUNCE_TIMEOUT_WRITE"
     assert writer.closed is True
+    writer.transport.abort.assert_called_once_with()

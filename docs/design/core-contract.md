@@ -165,7 +165,7 @@ response, completes inside `shutdown_timeout`. The guide is
 | Mode | Startup Contract | Reload Contract | Shutdown Contract | Known Limits |
 |---|---|---|---|---|
 | `workers=1` | One app instance on the direct async path when mode is `auto`, `sync`, or `async`. | Development reload may restart the single worker path; SIGHUP-style rolling generation swap is not the primary contract. | Graceful shutdown via server shutdown event and lifespan shutdown. | No multi-worker drain generation; explicit subinterpreter mode is the exception and uses the supervisor. |
-| Thread workers on Python 3.14t | With multiple workers, `worker_mode="auto"` resolves to sync threads sharing one interpreter, app object, and frozen config. | Rolling generation swap can drain old thread workers while new workers start. | Per-worker drain and join behavior is supervised. | Shared mutable app state remains the app's responsibility. |
+| Thread workers on Python 3.14t | With multiple workers, `worker_mode="auto"` resolves to sync threads sharing one interpreter, app object, and frozen config. | The old generation keeps serving until replacement workers report ready. A failed startup leaves the prior generation in place. | Per-worker drain and join behavior is supervised. | Shared mutable app state remains the app's responsibility. |
 | Process workers on GIL builds | With multiple workers, `worker_mode="auto"` resolves to async forked processes when available. The app, completed main lifespan startup, and their live state are inherited. | Process-mode reload may have different availability and downtime characteristics than thread-mode rolling reload. | Supervisor coordinates process shutdown and joins. | Pre-fork application state must be fork-safe; no shared app object. |
 | Subinterpreter ASGI web workers (stable) | Explicit `worker_mode="subinterpreter"` path, including `workers=1`; embedded callers must provide `app_path`. The main interpreter owns lifespan and copies JSON-safe state into each isolated worker. | Replacements must report serving before old acceptors retire; old connections drain within `reload_timeout`. Tests exercise concurrent requests and exact state after reload. | Supervisor drain/shutdown is bounded; health-monitor respawn receives the original JSON-safe lifespan state. | Async workers only; app and extensions must support subinterpreters; process-local resources use worker hooks. Job/hybrid roles from #230 are out of scope. See `docs/design/subinterpreter-workers.md`. |
 
@@ -226,6 +226,22 @@ paths and methods receive the generic drain 503, while requests arriving after
 the listener closes may receive a refused connection; all outcomes mean not
 ready.
 
+HTTP and WebSocket scopes receive a shallow copy of the
+[ASGI lifespan namespace](https://asgi.readthedocs.io/en/latest/specs/lifespan.html#lifespan-state).
+Assigning or deleting a key in `scope["state"]` affects only that request.
+Applications that previously published updates by replacing a key can put a
+synchronized holder in startup state and update the holder instead. Nested
+objects retain their identity within a process. Prefer immutable snapshots
+for shared reads and synchronize mutable updates across threads. Keep clients
+that require a particular event loop on their owning loop, including during
+shutdown. Separate processes need their own resources or an external store.
+
+Pounce starts default executor threads with an empty context, including on
+free-threaded Python. Use [`asyncio.to_thread`](https://docs.python.org/3.14/library/asyncio-task.html#asyncio.to_thread)
+to pass context variables to a specific call. Direct submissions through
+`loop.run_in_executor(None, ...)` start with fresh bindings. Applications
+that install their own executors control context propagation there.
+
 Every serving mode emits `pounce.worker.startup` before accepting requests,
 `pounce.worker.draining` at drain start, and `pounce.worker.shutdown` after
 draining. Each scope carries numeric `worker_id` and `generation`; the draining
@@ -237,6 +253,17 @@ to signal existing stream registries, not perform long cleanup. The hooks run
 on the same per-worker event loop used for that worker's
 inline ASGI requests; sync workers use their private runner loop. Requests
 handed to the async streaming pool follow that pool's existing loop ownership.
+
+Sync workers can route an advertised EventSource stream or a WebSocket to the
+pool before application dispatch. When an inline application starts streaming
+unexpectedly or sends early hints, the worker resumes that same invocation on
+its original loop. This prevents replay of writes made before the first send.
+Blocking inline work can delay other streams on that loop. Prefer async workers
+for applications that combine long-lived streams with unpredictable handlers.
+A handoff holds its original admission slot until completion or disconnect.
+A stalled write aborts the transport on timeout. A final flush during normal
+close has its own bound of `write_timeout`.
+
 The default `worker_startup_failure="ignore"` policy preserves compatibility
 with apps that reject unknown scopes. With `"shutdown"`, a hook failure aborts
 boot before readiness, exits non-zero, and reports

@@ -51,7 +51,7 @@ from pounce._state import (
     dispatch,
 )
 from pounce._types import ASGIApp
-from pounce.accept_distributor import AcceptDistributor, is_shared_socket
+from pounce.accept_distributor import AcceptDistributor, ConnectionQueue, is_shared_socket
 from pounce.async_pool import AsyncPool
 from pounce.config import ServerConfig
 from pounce.h3_worker import H3Worker
@@ -664,6 +664,7 @@ class Supervisor:
         self._shutdown_event.clear()
 
         # Reset restart counts and IIC queues for fresh workers
+        self._generation += 1
         self._handles.clear()
         self._h3_handles.clear()
         self._iic_queues.clear()
@@ -715,10 +716,67 @@ class Supervisor:
             with self._lifecycle_lock:
                 self._reload_in_progress = False
 
+    def _spawn_thread_replacement(
+        self,
+        worker_id: int,
+        statuses: queue.Queue[tuple[str, int, str | None]],
+        gate: threading.Event,
+    ) -> _WorkerHandle:
+        """Start a replacement that cannot accept until the gate opens."""
+        worker = self._create_worker(worker_id=worker_id, socket_index=worker_id)
+        if isinstance(worker, (Worker, SyncWorker)):
+            worker.prepare_replacement(statuses, gate)
+
+        errors: list[BaseException | None] = [None]
+
+        def run() -> None:
+            try:
+                worker.run()
+            except Exception as exc:
+                errors[0] = exc
+                statuses.put(("error", worker_id, "worker crashed"))
+                logger.exception("Worker %d crashed: %s", worker_id, exc)
+
+        target = threading.Thread(
+            target=run,
+            name=f"pounce-worker-gen{self._generation}-{worker_id}",
+            daemon=True,
+        )
+        target.start()
+        handle = _WorkerHandle(worker_id, target, worker, generation=self._generation)
+        handle._exc_holder = errors
+        return handle
+
+    def _await_replacement_phase(
+        self,
+        statuses: queue.Queue[tuple[str, int, str | None]],
+        worker_ids: set[int],
+        phase: str,
+        deadline: float,
+    ) -> str | None:
+        """Wait for one generation only. Its failure must leave the old app running."""
+        pending = worker_ids.copy()
+        while pending:
+            if self._shutdown_event.is_set():
+                return "shutdown requested during replacement startup"
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return f"replacement timeout waiting for {phase} from {sorted(pending)}"
+            try:
+                status, worker_id, detail = statuses.get(timeout=min(remaining, 0.05))
+            except queue.Empty:
+                continue
+            if status == "error":
+                return f"worker {worker_id}: {detail or 'startup failed'}"
+            if status == phase:
+                pending.discard(worker_id)
+        return None
+
     def _graceful_reload_impl(self) -> None:
         """Internal implementation of graceful_reload (no lock)."""
         dispatch(RELOAD_START)
 
+        old_app = self._app
         # Reimport the app to pick up code changes (thread mode only —
         # subinterpreters reimport fresh on spawn, so skip the main-interpreter reload)
         if self._app_path and self._mode != "subinterpreter":
@@ -730,6 +788,7 @@ class Supervisor:
             except Exception:
                 logger.exception("Reload failed — continuing with previous version")
                 dispatch(RELOAD_FAILED, error="import error")
+                return
 
         # Keep track of old workers
         old_handles = list(self._handles)
@@ -806,42 +865,52 @@ class Supervisor:
                 dispatch(RELOAD_FAILED, error=replacement_failure)
                 return
         else:
-            for i in range(self._effective_workers):
-                worker = self._create_worker(
-                    worker_id=i,
-                    socket_index=i,
+            # Do not consume stale startup reports from watchdog respawns.
+            statuses: queue.Queue[tuple[str, int, str | None]] = queue.Queue()
+            gate = threading.Event()
+            worker_ids: set[int] = set()
+            startup_deadline = time.monotonic() + self._config.startup_timeout
+            try:
+                for i in range(self._effective_workers):
+                    handle = self._spawn_thread_replacement(i, statuses, gate)
+                    new_handles.append(handle)
+                    if isinstance(handle.worker, (Worker, SyncWorker)):
+                        worker_ids.add(i)
+            except Exception:
+                # A later socket duplication or thread start can fail after a
+                # sibling has already arrived at the gate. Always release it.
+                logger.exception("Unable to spawn replacement generation")
+                failure = "replacement spawn failed"
+            else:
+                # First initialize all resources, then listen. Keep the old
+                # listeners open until the last replacement is ready.
+                failure = self._await_replacement_phase(
+                    statuses, worker_ids, "prepared", startup_deadline
                 )
-
-                exc_holder: list[BaseException | None] = [None]
-                _w, _wid = worker, i  # capture for closure
-
-                def _run_with_exc_capture(w=_w, wid=_wid, eh=exc_holder) -> None:
-                    try:
-                        w.run()
-                    except Exception as exc:
-                        eh[0] = exc
-                        logger.error(
-                            "Worker %d crashed: %s",
-                            wid,
-                            exc,
-                            exc_info=True,
-                        )
-
-                target = threading.Thread(
-                    target=_run_with_exc_capture,
-                    name=f"pounce-worker-gen{self._generation}-{i}",
-                    daemon=True,
+            if failure is None:
+                gate.set()
+                failure = self._await_replacement_phase(
+                    statuses, worker_ids, "serving", startup_deadline
                 )
-                target.start()
-
-                handle = _WorkerHandle(
-                    worker_id=i,
-                    target=target,
-                    worker=worker,
-                    generation=self._generation,
+            if failure is not None:
+                logger.error("Reload failed — keeping generation %d: %s", old_generation, failure)
+                for handle in new_handles:
+                    if handle.worker is not None:
+                        handle.worker.start_draining()
+                gate.set()
+                _parallel_join_targets(
+                    [h.target for h in new_handles], self._config.shutdown_timeout
                 )
-                handle._exc_holder = exc_holder
-                new_handles.append(handle)
+                if self._async_pool is not None and self._async_pool is not old_async_pool:
+                    self._async_pool.request_shutdown()
+                    if self._async_pool_handle is not None:
+                        self._async_pool_handle.join(timeout=self._config.shutdown_timeout)
+                self._async_pool = old_async_pool
+                self._async_pool_handle = old_async_pool_handle
+                self._app = old_app
+                self._generation = old_generation
+                dispatch(RELOAD_FAILED, error=failure)
+                return
 
         logger.info("New workers spawned. Draining old workers (generation %d)...", old_generation)
 
@@ -893,7 +962,9 @@ class Supervisor:
                 if handle.worker is None:
                     continue
                 while time.monotonic() < deadline:
-                    if handle.worker.is_idle():
+                    # A sync worker can finish with slots still held by its
+                    # pool, which retires only after the worker has exited.
+                    if handle.worker.is_idle() or not handle.target.is_alive():
                         logger.info(
                             "Worker %d (generation %d) is idle",
                             handle.worker_id,
@@ -1055,7 +1126,7 @@ class Supervisor:
         )
         if not use_accept_distributor:
             return None, None, None
-        shared_queue: queue.Queue[tuple[socket.socket, object]] = queue.Queue()
+        shared_queue = ConnectionQueue()
         # Per-distributor drain Event (issue #101): set during shutdown so the
         # distributor stops enqueuing and 503s late arrivals instead of
         # orphaning them in the shared queue.
@@ -1107,6 +1178,8 @@ class Supervisor:
                 lifecycle_collector=self._lifecycle_collector,
                 async_pool=self._async_pool,
                 conn_queue=self._conn_queue,
+                max_connections=self._per_worker_max_base
+                + (1 if worker_id < self._per_worker_max_remainder else 0),
                 sync_app=self._sync_app,
                 startup_status_queue=self._startup_status_queue,
             )
@@ -1516,6 +1589,13 @@ class Supervisor:
                 self._force_stop(handle, per)
             else:
                 logger.debug("Worker %d stopped cleanly", handle.worker_id)
+
+        if (
+            isinstance(self._conn_queue, ConnectionQueue)
+            and not any(h.target.is_alive() for h in self._handles)
+            and not (self._accept_distributor_handle and self._accept_distributor_handle.is_alive())
+        ):
+            self._conn_queue.close()
 
         # Now that the workers have drained (and enqueued any final handoffs),
         # retire the AsyncPool: it drains its queue + in-flight tasks, bounded
