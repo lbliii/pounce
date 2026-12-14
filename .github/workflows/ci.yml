@@ -304,14 +304,12 @@ jobs:
       - name: Run tests with branch coverage
         run: uv run python -m coverage run -m pytest tests/
 
-      - name: Report branch coverage
+      - name: Enforce the project coverage floor
         if: always()
-        continue-on-error: true
         run: uv run python -m coverage report -m
 
       - name: Export coverage report
         if: always()
-        continue-on-error: true
         run: uv run python -m coverage xml
 
       - name: Upload coverage report
@@ -320,4 +318,4 @@ jobs:
         with:
           name: coverage-xml
           path: coverage.xml
-          if-no-files-found: ignore
+          if-no-files-found: error
