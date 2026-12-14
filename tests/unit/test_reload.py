@@ -1,5 +1,6 @@
 """Tests for the file watcher / reload module."""
 
+import os
 import tempfile
 import threading
 import time
@@ -42,6 +43,35 @@ class TestShouldWatch:
 
 
 class TestSnapshot:
+    def test_prunes_before_opening_and_preserves_file_symlinks(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        nested = Path("src")
+        nested.mkdir()
+        ignored = nested / ".venv"
+        ignored.mkdir()
+        (ignored / "ignored.py").touch()
+        source = nested / "post.custom"
+        source.touch()
+        Path("alias.custom").symlink_to(source)
+        Path("broken.custom").symlink_to("missing")
+        Path("loop").symlink_to(".", target_is_directory=True)
+        scan = os.scandir
+
+        def checked(path):
+            assert ".venv" not in Path(path).parts
+            assert "loop" not in Path(path).parts
+            return scan(path)
+
+        monkeypatch.setattr(os, "scandir", checked)
+        extensions = frozenset({".custom", ".py"})
+        before = _snapshot([Path("."), ignored], extensions)
+        assert set(before) == {str(source), "alias.custom"}
+        renamed = nested / "new.py"
+        source.rename(renamed)
+        changed, after = detect_changes([Path(".")], before, extensions)
+        assert changed == {*before, str(renamed)}
+        assert set(after) == {str(renamed)}
+
     def test_snapshot_empty_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             result = _snapshot([Path(tmpdir)])
