@@ -20,6 +20,8 @@ import queue
 import resource
 import socket
 import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from math import ceil
 from pathlib import Path
 
@@ -156,15 +158,42 @@ async def _pipeline(addr: tuple[str, int], seed: str) -> None:
             await writer.wait_closed()
 
 
+@asynccontextmanager
+async def _get(
+    transport: httpx.AsyncBaseTransport, url: str, *, events: bool = False
+) -> AsyncIterator[httpx.Response]:
+    """Keep client response cycles out of the combined process memory budget.
+
+    AsyncClient wraps each stream to record elapsed time, retaining the
+    response through its own stream until cyclic GC. We already measure
+    time to first event. Use the same HTTP transport and explicit timeouts,
+    and close the response even when cancellation interrupts a read.
+    """
+    request = httpx.Request(
+        "GET",
+        url,
+        headers={"accept": "text/event-stream"} if events else {},
+        extensions={"timeout": httpx.Timeout(3).as_dict()},
+    )
+    response = await transport.handle_async_request(request)
+    try:
+        yield response
+    finally:
+        await response.aclose()
+
+
 async def _hold_sse_connection(
-    client: httpx.AsyncClient, duration: float, started_stream: asyncio.Event | None = None
+    transport: httpx.AsyncBaseTransport,
+    url: str,
+    duration: float,
+    started_stream: asyncio.Event | None = None,
 ) -> tuple[int, float]:
     """Decode complete SSE lines and require ordered ticks through the deadline."""
     loop = asyncio.get_running_loop()
     count = 0
     started = loop.time()
     first_ms = 0.0
-    async with client.stream("GET", "/events", headers={"accept": "text/event-stream"}) as response:
+    async with _get(transport, url, events=True) as response:
         assert response.status_code == 200
         assert response.headers["content-type"] == "text/event-stream"
         deadline = loop.time() + duration
@@ -218,12 +247,12 @@ def test_sse_stress_no_leak() -> None:
 
     async def _cycle(wave: int) -> list[tuple[int, float]]:
         limits = httpx.Limits(max_connections=_NUM_CONNECTIONS + 1)
-        async with httpx.AsyncClient(
-            base_url=f"http://{addr[0]}:{addr[1]}", limits=limits, timeout=3, trust_env=False
-        ) as client:
+        base_url = f"http://{addr[0]}:{addr[1]}"
+        events = base_url + "/events"
+        async with httpx.AsyncHTTPTransport(limits=limits, trust_env=False) as transport:
             async with asyncio.TaskGroup() as group:
                 tasks = [
-                    group.create_task(_hold_sse_connection(client, _HOLD_DURATION))
+                    group.create_task(_hold_sse_connection(transport, events, _HOLD_DURATION))
                     for _ in range(_NUM_CONNECTIONS)
                 ]
                 for probe in range(5):
@@ -233,15 +262,15 @@ def test_sse_stress_no_leak() -> None:
                     started_stream = asyncio.Event()
                     async with asyncio.timeout(4), asyncio.TaskGroup() as readers:
                         reader = readers.create_task(
-                            _hold_sse_connection(client, _HOLD_DURATION, started_stream)
+                            _hold_sse_connection(transport, events, _HOLD_DURATION, started_stream)
                         )
                         await started_stream.wait()
                         reader.cancel()
                     assert reader.cancelled()
-                    await _hold_sse_connection(client, 0)
-                    response = await client.get("/probe")
-                    assert response.status_code == 200
-                    assert response.content == b"ok"
+                    await _hold_sse_connection(transport, events, 0)
+                    async with _get(transport, base_url + "/probe") as response:
+                        assert response.status_code == 200
+                        assert await response.aread() == b"ok"
             return [task.result() for task in tasks]
 
     async def _run() -> list[int]:
