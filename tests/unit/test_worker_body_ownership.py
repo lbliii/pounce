@@ -23,6 +23,7 @@ async def owner():
         worker = Worker(config, _unused, listener)
         writer = MagicMock(spec=asyncio.StreamWriter)
         writer.is_closing.return_value = False
+        writer.transport.get_write_buffer_size.return_value = 0
         yield _H1ReadOwner(
             worker,
             asyncio.StreamReader(),
@@ -315,4 +316,53 @@ async def test_head_parse_error_aborts_before_dispatch(owner):
     assert owner.close_reason == "error"
     assert owner.request_count == 0
     assert b"HTTP/1.1 400" in _wire(owner)
+    assert not owner._worker._idle_writers
+
+
+@pytest.mark.parametrize("streaming_body", [False, True])
+async def test_profile_and_span_follow_exactly_one_response(owner, streaming_body):
+    async def app(scope, receive, send):
+        request = await receive()
+        await send({"type": "http.response.start", "status": 201})
+        await send({"type": "http.response.body", "body": request["body"]})
+
+    worker = owner._worker
+    worker._config = ServerConfig(server_timing=True, access_log=False)
+    worker._app = app
+    worker._profile = MagicMock()
+    worker._profile.should_sample.return_value = True
+    manager = MagicMock()
+    worker._otel_span_manager = manager
+    head = b"POST /profile HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\nConnection: close\r\n\r\n"
+    owner._reader.feed_data(head if streaming_body else head + b"work")
+    request, initial = await owner._next_request()
+    if streaming_body:
+        owner._reader.feed_data(b"work")
+    assert await owner._serve_request(request, initial)
+    assert b"work" in _wire(owner)
+    assert b"server-timing:" in _wire(owner).lower()
+    worker._profile.record.assert_called_once()
+    profile = worker._profile.record.call_args.args[0]
+    assert profile.app_ms >= 0
+    assert profile.drain_ms >= 0
+    span = manager.create_request_span.return_value
+    span.__enter__.assert_called_once()
+    span.__exit__.assert_called_once()
+    manager.record_response.assert_called_once_with(span, status_code=201, response_size=4)
+
+
+async def test_span_closes_on_monitor_failure(owner, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    manager = MagicMock()
+    owner._worker._otel_span_manager = manager
+    error = RuntimeError("connection monitor fixture")
+    monkeypatch.setattr(Worker, "_run_with_disconnect_monitor", AsyncMock(side_effect=error))
+    owner._reader.feed_data(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    with pytest.raises(RuntimeError, match="connection monitor fixture"):
+        await owner.run()
+    span = manager.create_request_span.return_value
+    manager.record_exception.assert_called_once_with(span, error)
+    manager.record_response.assert_called_once_with(span, status_code=500, response_size=0)
+    span.__exit__.assert_called_once()
     assert not owner._worker._idle_writers

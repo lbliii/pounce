@@ -282,3 +282,56 @@ async def test_retiring_pool_completes_already_queued_work_and_releases_slot():
         assert not pool._handoff_tasks
         wire = await asyncio.wait_for(asyncio.get_running_loop().sock_recv(peer, 4096), 1)
         assert b"admitted" in wire
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+async def test_finalizer_failure_is_logged_without_extending_shutdown(timeout, caplog):
+    hooks = []
+
+    async def app(scope, receive, send):
+        hooks.append(scope["type"])
+        if timeout:
+            await asyncio.Event().wait()
+        raise RuntimeError("cleanup fixture failure")
+
+    with socket.socket() as listener:
+        worker = Worker(ServerConfig(), app, listener)
+        await worker.finish_shutdown(asyncio.get_running_loop().time() + 0.05)
+    assert hooks == ["pounce.worker.shutdown"]
+    assert ("remaining drain budget" if timeout else "shutdown hook raised") in caplog.text
+
+
+async def test_drain_notification_tolerates_already_closed_event_loop():
+    with socket.socket() as listener:
+        worker = Worker(ServerConfig(), _unused, listener)
+        worker._async_shutdown = asyncio.Event()
+        worker._loop = asyncio.new_event_loop()
+        worker._loop.close()
+        worker.start_draining()
+        assert worker._draining
+        assert not worker._async_shutdown.is_set()
+
+
+@pytest.mark.parametrize("peer_admitted", [True, False])
+def test_unix_connection_resets_peer_context_on_retirement(monkeypatch, peer_admitted):
+    from pounce import sync_worker
+    from pounce.asgi import connection_peer
+
+    peer = MagicMock()
+    peer.as_scope.return_value = {"pid": 5, "uid": 20, "gid": 25}
+    monkeypatch.setattr(sync_worker, "admit_unix_peer", lambda conn, config: (peer_admitted, peer))
+    worker = SyncWorker(ServerConfig(uds="/tmp/local.sock"), _unused, None)
+    original = connection_peer()
+    conn, client = socket.socketpair()
+    with conn, client, asyncio.Runner() as runner:
+        session = worker._connection_session(conn, ("unix", 0), runner, park_first=True)
+        if peer_admitted:
+            next(session)
+            assert connection_peer() == peer.as_scope.return_value
+            assert not worker.is_idle()
+            session.close()
+        else:
+            assert list(session) == []
+        assert conn.fileno() == -1
+        assert worker.is_idle()
+        assert connection_peer() is original

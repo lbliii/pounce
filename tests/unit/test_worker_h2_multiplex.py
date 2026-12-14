@@ -213,3 +213,46 @@ async def test_extended_connect_rejected_with_multi_part_http_body():
         response = await client.wait_for(events.ResponseReceived, 1)
         assert dict(response.headers)[b":status"] == b"403"
         assert client.body(1) == b"join first"
+
+
+@pytest.mark.parametrize("client_close", [True, False])
+async def test_extended_connect_peer_closes_release_receiver(client_close):
+    ws = pytest.importorskip("wsproto.connection")
+    ws_events = pytest.importorskip("wsproto.events")
+    peer = ws.Connection(ws.ConnectionType.CLIENT)
+    released = asyncio.Event()
+
+    async def app(scope, receive, send):
+        await receive()
+        await send({"type": "websocket.accept"})
+        try:
+            await receive()
+        finally:
+            released.set()
+
+    async with _connected(app) as client:
+        client.headers(1, "/session", websocket=True)
+        client.flush()
+        await client.wait_for(events.ResponseReceived, 1)
+        payload = peer.send(ws_events.CloseConnection(code=1000)) if client_close else b""
+        client.h2.send_data(1, payload, end_stream=True)
+        client.flush()
+        await asyncio.wait_for(released.wait(), 1)
+
+
+@pytest.mark.parametrize("encoded", [True, False])
+async def test_compression_preserves_preencoded_or_event_stream_body(encoded):
+    async def app(scope, receive, send):
+        header = (
+            (b"content-encoding", b"custom") if encoded else (b"content-type", b"text/event-stream")
+        )
+        await send({"type": "http.response.start", "status": 200, "headers": [header]})
+        await send({"type": "http.response.body", "body": b"raw"})
+
+    async with _connected(app, compression=True, compression_min_size=0) as client:
+        client.headers(1, "/body", extra=[("accept-encoding", "gzip")])
+        client.flush()
+        await client.wait_for(events.StreamEnded, 1)
+        response = await client.wait_for(events.ResponseReceived, 1)
+        assert dict(response.headers).get(b"content-encoding") == (b"custom" if encoded else None)
+        assert client.body(1) == b"raw"
