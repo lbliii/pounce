@@ -228,12 +228,13 @@ class H1Protocol:
             Serialized bytes to write to the socket.
 
         """
-        parts: list[bytes] = []
-        if data:
-            parts.append(self._conn.send(h11.Data(data=data)))
-        if not more:
-            parts.append(self._conn.send(h11.EndOfMessage()))
-        return b"".join(parts)
+        payload = self._conn.send(h11.Data(data=data)) if data else b""
+        if more:
+            return payload
+        # h11 must always finish its accounting. Fixed-length responses
+        # produce no final bytes, so pass the payload through without a copy.
+        ending = self._conn.send(h11.EndOfMessage())
+        return payload + ending if ending else payload
 
     def send_body_parts(
         self,
