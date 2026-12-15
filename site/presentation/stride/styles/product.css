@@ -1,0 +1,649 @@
+/* Keep navigation between the cover and the reader instant. Cross-document
+   transitions can stall the first reader interaction in Chromium. */
+@view-transition {
+  navigation: none;
+}
+
+/* Reader, search and home share the Docs layout tokens. */
+body.fura-root[data-fura-presentation] {
+  --bg: light-dark(#f2f4ed, #101d1e);
+  --ink: light-dark(#101d1e, #f8f1df);
+  --accent: light-dark(#a83d12, #ff8352);
+  --head: "Helvetica Neue", Arial, sans-serif;
+  --heading-weight: 700;
+  --sans: "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+  --interface: var(--sans);
+  --mono: "SFMono-Regular", Menlo, Consolas, monospace;
+  --book: var(--sans);
+  --paper: var(--bg);
+  --top: var(--bg);
+  --card: color-mix(in srgb, var(--bg), var(--ink) 5%);
+  --quiet: color-mix(in srgb, var(--ink) 76%, var(--bg));
+  --hair: color-mix(in srgb, var(--ink) 23%, var(--bg));
+  --fine: var(--hair);
+  --muted: var(--quiet);
+  --jade: var(--accent);
+  --gold: var(--accent);
+  --selection: color-mix(in srgb, var(--accent) 13%, var(--bg));
+  --wash: var(--selection);
+  --reader-code-bg: var(--card);
+  --reader-literal: var(--accent);
+}
+#page-root:has([data-reader-bar]) {
+  --bar-height: 68px;
+  background: var(--bg);
+  color: var(--ink);
+}
+#page-root:has(.docs-guide) .chirp-theme-docs-layout__hero .fura-hero__title {
+  flex-basis: 100%;
+  max-width: none;
+  letter-spacing: -0.034em;
+  text-wrap: balance;
+}
+#page-root:has(.docs-guide) .chirp-theme-docs-layout__hero {
+  padding-bottom: 8px;
+}
+#page-root:has(.docs-guide) .docs-content :not(pre) > code {
+  color: var(--accent);
+  background: var(--selection);
+}
+#page-root:has(.docs-guide) .chirp-theme-docs-layout__main {
+  --sheet: var(--bg);
+}
+#page-root .stride-bar,
+#page-root .stride-footer {
+  padding-inline: max(5vw, (100% - 1200px)/2);
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  background: var(--bg);
+  font: 600 15px/1.3 var(--interface);
+  color: var(--ink);
+  & a,
+  & button {
+    color: inherit;
+    text-decoration: none;
+  }
+  & a:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+}
+#page-root .stride-bar {
+  height: 68px;
+  border-bottom: 1px solid var(--hair);
+  & .identity {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font: 700 30px/1 var(--head);
+    letter-spacing: -0.035em;
+    margin-right: auto;
+  }
+  & .identity svg {
+    width: 36px;
+    height: 36px;
+  }
+  & button {
+    display: grid;
+    place-items: center;
+    background: transparent;
+    cursor: pointer;
+    border: 0;
+    min-width: 34px;
+    min-height: 40px;
+    padding: 0;
+  }
+  & button:hover {
+    color: var(--accent);
+  }
+  & button svg {
+    width: 20px;
+    height: 20px;
+  }
+  & .mode[aria-checked="true"] svg:last-child,
+  & .mode[aria-checked="false"] svg:first-child {
+    display: none;
+  }
+}
+#page-root .stride-footer {
+  border-top: 1px solid var(--hair);
+  padding-block: 26px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  & span {
+    margin-left: auto;
+    color: var(--quiet);
+  }
+}
+@media (max-width: 700px) {
+  #page-root .stride-bar {
+    gap: 10px;
+    padding-inline: 10px;
+    & .identity {
+      font-size: 23px;
+      gap: 4px;
+    }
+    & .identity svg {
+      width: 27px;
+    }
+    & .away {
+      display: none;
+    }
+  }
+  #page-root .stride-footer {
+    gap: 14px;
+    & span {
+      margin: 0;
+      width: 100%;
+    }
+  }
+}
+@media (max-width: 355px) {
+  #page-root .stride-bar {
+    gap: 4px;
+  }
+}
+#main:has(.stride-home) {
+  padding-block: 0;
+}
+/* Home. Keep the handbook and the installation example in the selected reader palette. */
+#page-root .stride-home {
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 17px/1.55 var(--sans);
+  & *,
+  & *::before,
+  & *::after {
+    box-sizing: border-box;
+  }
+  & :is(h1, h2, h3, p, figure, nav, header, section, article, pre) {
+    margin: 0;
+    padding: 0;
+    max-width: none;
+    letter-spacing: normal;
+    line-height: inherit;
+    color: inherit;
+  }
+  & a {
+    color: inherit;
+    text-decoration: none;
+  }
+  & a:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.22em;
+  }
+  & button {
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    padding: 0;
+    background: none;
+    border: 0;
+  }
+  & :is(button, a):focus-visible {
+    outline: 3px solid currentColor;
+    outline-offset: 4px;
+  }
+  & button[hidden] {
+    display: none;
+  }
+  & .guide .code-header-inline {
+    background: var(--card);
+    color: var(--ink);
+  }
+  & .guide .code-block-wrapper {
+    background: var(--card);
+    box-shadow: none;
+    border: 1px solid var(--hair);
+  }
+  & .guide {
+    max-width: min(90%, 780px);
+    margin: 0 auto;
+    padding: clamp(34px, 6vw, 72px) 0;
+    overflow-wrap: anywhere;
+  }
+  & .guide h2 {
+    font: 700 clamp(28px, 4vw, 44px)/1.15 var(--head);
+    letter-spacing: -0.035em;
+    margin-bottom: 20px;
+  }
+  & .guide h2:not(:first-child) {
+    margin-top: 40px;
+    font-size: 28px;
+  }
+  & .guide p {
+    margin-block: 16px;
+  }
+  & .guide a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+  & .guide pre {
+    font: 14px/1.6 var(--mono);
+    overflow: auto;
+    background: var(--card);
+    padding: 16px;
+    max-width: 100%;
+    color: var(--ink);
+  }
+  & .guide :not(pre) > code {
+    font: 0.88em var(--mono);
+    background: var(--selection);
+    padding: 0.1em 0.24em;
+  }
+  & .guide code {
+    color: var(--ink);
+  }
+  & .guide table {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
+    text-align: left;
+  }
+  & .guide :is(td, th) {
+    border-bottom: 1px solid var(--hair);
+    padding: 10px 16px 10px 0;
+  }
+}
+
+/* The chart uses a constant phosphor palette in both reader modes. */
+#page-root .stride-home .night {
+  --paper: #101d1e;
+  --ink: #f8f1df;
+  --accent: #ff8352;
+  --muted: #afc1ba;
+  --panel: #1a2c2d;
+  --field: #101f20;
+  --line: #dae8d337;
+  --spot: #bde5bf;
+  color: var(--ink);
+  background: var(--paper);
+  padding-inline: max(6%, (100% - 1230px)/2);
+  &
+    :is(
+      .bar,
+      .links,
+      .logo,
+      .actions,
+      .labtitle,
+      .tab,
+      .controls:not([hidden])
+    ) {
+    display: flex;
+    align-items: center;
+  }
+  & :is(.bar, .labtitle, .controls) {
+    justify-content: space-between;
+  }
+  & .bar {
+    height: 84px;
+    border-bottom: 1px solid var(--line);
+  }
+  & .logo {
+    gap: 10px;
+    letter-spacing: -0.032em;
+    font: 700 33px/0.95 var(--sans);
+  }
+  & .logo svg {
+    width: 44px;
+    height: 42px;
+  }
+  & .links,
+  & .actions {
+    gap: 26px;
+    flex-wrap: wrap;
+    font: 600 15px/1.2 var(--sans);
+  }
+  & .nav-search-trigger {
+    color: inherit;
+    border-radius: 0;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 40px;
+  }
+  & .nav-search-trigger svg {
+    width: 20px;
+    height: 20px;
+  }
+  & .stride-lead,
+  & .lab {
+    display: grid;
+    grid-template-columns: 0.88fr 1.17fr;
+    align-items: center;
+    gap: 4%;
+    padding-block: clamp(50px, 5.8vw, 86px);
+  }
+  & .eyebrow,
+  & .small,
+  & .counter {
+    font: 600 11px/1.45 var(--mono);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  & .small {
+    color: var(--muted);
+  }
+  & .eyebrow {
+    color: var(--accent);
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  & .eyebrow:before {
+    content: "";
+    height: 9px;
+    width: 9px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px #ff83522b;
+  }
+  & h1 {
+    font: 700 clamp(54px, 5.65vw, 84px)/0.98 var(--head);
+    letter-spacing: -0.038em;
+    margin: 20px 0 22px;
+  }
+  & em {
+    font-style: normal;
+    color: var(--accent);
+  }
+  & p {
+    font: 400 clamp(17px, 1.35vw, 20px)/1.52 var(--sans);
+    color: var(--muted);
+    max-width: 44ch;
+  }
+  & .actions {
+    margin-top: 30px;
+  }
+  & .cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    padding: 16px 22px;
+    background: var(--accent);
+    color: var(--paper);
+    border-radius: 3px;
+    font: 700 15px/1.25 var(--sans);
+  }
+  & .cta:hover {
+    text-decoration: none;
+    box-shadow: 0 3px 0 var(--spot);
+  }
+  & .cta:focus-visible {
+    outline-color: var(--ink);
+  }
+  & .lab {
+    border-top: 1px solid var(--line);
+    padding-block: 44px;
+  }
+  & .lab h2 {
+    font: 700 clamp(34px, 3.2vw, 48px)/1.2 var(--head);
+    letter-spacing: -0.032em;
+    margin-top: 12px;
+  }
+  & .lab p {
+    max-width: 54ch;
+    font-size: 16px;
+  }
+  & .lab a {
+    display: block;
+    width: fit-content;
+    margin-top: 16px;
+    color: var(--spot);
+    font-weight: 650;
+  }
+  & .lab code {
+    font: 14px var(--mono);
+    background: var(--panel);
+    color: var(--ink);
+  }
+  & .tab {
+    gap: 4px;
+  }
+  & .tab button {
+    padding: 9px 11px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    font: 600 13px var(--sans);
+    color: var(--muted);
+  }
+  & .tab button:hover {
+    border-color: var(--line);
+  }
+  & .note {
+    font: 12px/1.6 var(--mono);
+    color: var(--muted);
+    margin-top: 12px;
+    min-height: 3.2em;
+  }
+  .scope {
+    background: var(--field);
+    border: 1px solid #65817a;
+    border-radius: 8px;
+    box-shadow: 0 18px 34px #0002;
+    position: relative;
+    overflow: hidden;
+  }
+  .scope .labtitle {
+    padding: 15px 20px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .counter {
+    white-space: nowrap;
+    color: var(--spot);
+    font-size: 13px;
+    letter-spacing: 0.045em;
+  }
+  .screen {
+    position: relative;
+    background: radial-gradient(ellipse at 58% 52%, #244340 0%, #112424 76%);
+    overflow: hidden;
+  }
+  .screen svg {
+    width: 100%;
+    display: block;
+  }
+  .scan {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 8%;
+    width: 1px;
+    background: var(--spot);
+    opacity: 0;
+    box-shadow: 0 0 9px #bde5bf;
+  }
+  @keyframes stride-scan {
+    from {
+      left: 8%;
+    }
+    to {
+      left: 92%;
+    }
+  }
+  .stream .scan {
+    animation: stride-scan 1s linear;
+    opacity: 0.88;
+  }
+
+  .controls {
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 15px 19px;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+  }
+  .controls .cta {
+    gap: 12px;
+    padding: 12px 17px;
+    font-weight: 700;
+  }
+  .controls .tab button[aria-pressed="true"] {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .controls .cta[aria-disabled="true"] {
+    cursor: wait;
+    box-shadow: none;
+    transform: none;
+  }
+  .controls .tab button[aria-disabled="true"] {
+    cursor: wait;
+  }
+  .output {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    padding: 14px 20px;
+    border-top: 1px solid var(--line);
+  }
+  .chunk {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font: 14px var(--mono);
+  }
+  .chunk + .chunk {
+    justify-content: flex-end;
+  }
+  .chunk:before {
+    content: "";
+    height: 7px;
+    width: 7px;
+    background: #69827d;
+    border-radius: 50%;
+  }
+  .chunk.arrived:before {
+    background: var(--spot);
+    box-shadow: 0 0 8px #bde5bf66;
+  }
+  .chunk span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .codeplate {
+    border-left: 2px solid var(--accent);
+    background: var(--panel);
+    padding: 24px;
+    align-self: center;
+  }
+  .codeplate pre {
+    margin-top: 14px;
+    line-height: 1.9;
+    font-size: 14px;
+  }
+  .codeplate b {
+    color: var(--spot);
+    font-weight: normal;
+  }
+
+  @media (max-width: 1050px) {
+    padding-inline: 4.5%;
+    & .actions {
+      gap: 18px;
+      font-size: 14px;
+    }
+    & .cta {
+      padding: 14px 16px;
+      font-size: 14px;
+    }
+  }
+  @media (max-width: 900px) {
+    padding-inline: max(5.5%, (100% - 680px)/2);
+    & .stride-lead,
+    & .lab {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 32px;
+      padding-block: 36px;
+    }
+    & p {
+      max-width: 53ch;
+    }
+    & h1 {
+      font-size: clamp(45px, 9.3vw, 72px);
+    }
+    & .bar {
+      height: 72px;
+    }
+    & .links {
+      font-size: 14px;
+      gap: 17px;
+    }
+    & .actions {
+      margin-top: 20px;
+    }
+    & .logo {
+      font-size: 29px;
+    }
+    & .logo svg {
+      width: 34px;
+    }
+  }
+  @media (max-width: 560px) {
+    & .deployment {
+      display: none;
+    }
+    & .links {
+      gap: 14px;
+      font-size: 13px;
+    }
+    & .logo {
+      gap: 6px;
+      font-size: 26px;
+    }
+    & .bar {
+      height: 64px;
+    }
+    & .actions {
+      gap: 14px;
+      font-size: 13px;
+    }
+    & .actions .cta {
+      padding: 14px 13px;
+      font-size: 13px;
+    }
+    & .controls,
+    & .scope .labtitle,
+    & .output {
+      padding: 12px;
+    }
+    & .controls .cta,
+    & .controls .tab {
+      width: 100%;
+    }
+    & .controls .tab button {
+      flex: 1;
+    }
+    & .chunk {
+      font-size: 12px;
+      gap: 6px;
+    }
+    & .chunk span {
+      font-size: 10px;
+    }
+    & h1 {
+      font-size: clamp(40px, 11.5vw, 58px);
+    }
+    & p {
+      font-size: 16px;
+    }
+  }
+  @media (max-width: 355px) {
+    & .scope .small {
+      font-size: 9px;
+      letter-spacing: 0.03em;
+    }
+    & .scope .counter {
+      font-size: 11px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & .scan {
+      display: none;
+    }
+  }
+}
