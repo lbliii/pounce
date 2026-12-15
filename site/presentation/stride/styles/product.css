@@ -216,9 +216,6 @@ body.fura-root[data-fura-presentation] {
     gap: 4px;
   }
 }
-#main:has(.stride-home) {
-  padding-block: 0;
-}
 /* Home. Keep the handbook and the installation example in the selected reader palette. */
 #page-root .stride-home {
   background: var(--bg);
