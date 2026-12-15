@@ -5,6 +5,9 @@
   motion.choreograph("pounce-trace", {
     duration: 1000,
     tracks: [
+      {target: "elapsed", frames: [
+        {strokeDashoffset: "1"}, {strokeDashoffset: "0"}
+      ]},
       {target: "sweep", frames: [
         {transform: "translateX(0px)"}, {transform: "translateX(537.6px)"}
       ]},
