@@ -55,6 +55,8 @@
         play.classList.toggle("playing", clock.playing);
       });
       function replay() {
+        if (clock.replay) return clock.replay();
+        if (!motion.canMove(root)) return clock.seek(1);
         clock.seek(0);
         clock.play();
       }
