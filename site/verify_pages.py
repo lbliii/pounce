@@ -49,6 +49,18 @@ def verify() -> None:
         canonical = f'rel="canonical" href="{origin}{route}"'
         if canonical not in index.read_text() or not (index.parent / "index.md").is_file():
             raise ValueError(f"Check canonical URL and Markdown for {index}")
+    # Project-level templates take precedence over the pack. Catch accidental
+    # shadowing and assets that would only work at the domain root.
+    home = (public / "index.html").read_text()
+    guide = (public / "docs/get-started/index.html").read_text()
+    assets = "docs-presentation/stride/"
+    for file in ("styles/product.css", "scripts/trace.js"):
+        if prefix + assets + file not in home or not (public / assets / file).is_file():
+            raise ValueError(f"Check the stride homepage asset {file} under {prefix}")
+    if prefix + assets + "styles/product.css" not in guide or "data-reader-bar" not in guide:
+        raise ValueError("Restore the stride header and stylesheet on the Docs reader")
+    if assets + "scripts/trace.js" in guide:
+        raise ValueError("Load the stride demo only on the homepage")
     for name in ("llms.txt", "sitemap.xml"):
         if not (public / name).stat().st_size:
             raise ValueError(f"Empty {name}")

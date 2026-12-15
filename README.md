@@ -1,24 +1,31 @@
-# =^..^= Pounce
+# [![Pounce — Python ASGI server](https://raw.githubusercontent.com/lbliii/pounce/main/site/brand/assets/readme.webp)](https://lbliii.github.io/pounce/)
 
 [![PyPI version](https://img.shields.io/pypi/v/bengal-pounce.svg)](https://pypi.org/project/bengal-pounce/)
-[![Build Status](https://github.com/lbliii/pounce/actions/workflows/ci.yml/badge.svg)](https://github.com/lbliii/pounce/actions/workflows/ci.yml)
 [![Python 3.14+](https://img.shields.io/badge/python-3.14+-blue.svg)](https://pypi.org/project/bengal-pounce/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Status: Beta](https://img.shields.io/badge/status-beta-yellow.svg)](https://pypi.org/project/bengal-pounce/)
 
-**Stream a response from an existing ASGI app**
+Pounce is a pure Python ASGI server for Python 3.14 and later. Run an app
+locally, stream a response to a client, then choose a worker model for deployment.
 
-Run the app locally, watch the first chunk arrive and check what happens to open requests during shutdown.
+[Documentation](https://lbliii.github.io/pounce/) · [Migrate from Uvicorn](https://lbliii.github.io/pounce/docs/tutorials/migrate-from-uvicorn/) · [Architecture](docs/architecture-guide.md)
 
-[Run an app](https://lbliii.github.io/pounce/docs/get-started/) · [Plan a deployment](https://lbliii.github.io/pounce/docs/deployment/) · [Architecture](docs/architecture-guide.md)
+## Run your app
 
-**Beta · Python 3.14+**
+If `myapp.py` exports an ASGI callable named `app`, run these commands from
+the directory that contains it.
 
 ```bash
 pip install bengal-pounce
+pounce serve --app myapp:app --port 8000
 ```
 
-Save this as `example.py`.
+Open [localhost:8000](http://127.0.0.1:8000/). Add `--reload` during development.
+For an application factory, use `pounce serve --app 'myapp:create_app()'`.
+
+## Watch a response arrive
+
+To try Pounce without a framework, install `bengal-pounce` and save this as
+`example.py`. The app sends one line immediately and another a second later.
 
 ```python
 import asyncio
@@ -40,47 +47,123 @@ async def app(scope, receive, send):
     await send({"type": "http.response.body", "body": b"last\n"})
 ```
 
-Start `pounce serve --app example:app --port 8000 --worker-mode async` and run `curl -N http://127.0.0.1:8000/` in another
-terminal. Watch for **first** followed by **last**. Repeat through your proxy
-to check buffering. [Review drain behavior](https://lbliii.github.io/pounce/docs/deployment/lifecycle/)
-before replacing an existing server.
+Stop any other server on port 8000, then run the example.
 
-## Framework Compatibility
+```bash
+pounce serve --app example:app --port 8000 --worker-mode async
+```
 
-Tested in CI with 48 integration tests across every major ASGI framework:
+In another terminal, turn off curl’s output buffering.
+
+```bash
+curl -N http://127.0.0.1:8000/
+```
+
+You’ll see `first`, a pause, then `last`. The first send sets `more_body=True`
+so the connection can carry the rest of the response. Try the same request
+through your reverse proxy. If both lines appear together there, check the
+proxy’s buffering settings.
+
+[Compare streaming and buffering](https://lbliii.github.io/pounce/) · [Check shutdown behavior](https://lbliii.github.io/pounce/docs/deployment/lifecycle/)
+
+## Choose a worker model
+
+```bash
+pounce serve --app myapp:app --workers 4
+```
+
+With `worker_mode="auto"`, the worker count and Python runtime determine how
+Pounce handles requests.
+
+| Configuration | How requests run |
+| --- | --- |
+| `workers=1` | One async worker in the current process |
+| Multiple workers on Python 3.14t with the GIL disabled | Sync workers in threads sharing one process |
+| Multiple workers with the GIL enabled | Async workers in separate processes created with `fork` |
+
+Keep pre-fork state fork-safe. Create thread pools and database connections
+in `pounce.worker.startup` after the fork, or set `workers=1`.
+Pounce does not use `spawn` or `forkserver` for process workers.
+See the [pre-fork safety contract](site/content/docs/deployment/workers.md#process-workers-gil).
+
+For isolated async workers, explicitly set `worker_mode="subinterpreter"`.
+This applies even with one worker. Embedded `Server` callers using this mode
+must supply an importable `app_path="module:attribute"`.
+
+Startup output shows the selected model. You can also enable
+[`/_pounce/info`](https://lbliii.github.io/pounce/docs/deployment/observability/)
+to inspect the running configuration. Access defaults to loopback.
+
+## Protocols and installation
+
+The base install includes `h11` and `milo-cli`. Async workers use h11 for
+HTTP/1.1 and sync workers use Pounce’s built-in parser. Install extras as needed,
+for example `pip install 'bengal-pounce[h2]'`.
+
+| Capability | Package |
+| --- | --- |
+| [HTTP/2](https://lbliii.github.io/pounce/docs/protocols/http2/) multiplexing | `bengal-pounce[h2]` |
+| [WebSocket](https://lbliii.github.io/pounce/docs/protocols/websocket/) via wsproto | `bengal-pounce[ws]` |
+| [TLS](https://lbliii.github.io/pounce/docs/configuration/tls/) with truststore | `bengal-pounce[tls]` |
+| [HTTP/3](https://lbliii.github.io/pounce/docs/protocols/http3/) over QUIC, requires TLS | `bengal-pounce[h3]` |
+| All protocol extras | `bengal-pounce[full]` |
+
+For WebSocket over HTTP/2, install both `h2` and `ws`.
+Most settings also work in `pounce.toml` or under `[tool.pounce]` in
+`pyproject.toml`. Run `pounce config schema --output-format toml-template`
+to see the available fields.
+
+## Run Pounce from Python
+
+```python
+import pounce
+
+if __name__ == "__main__":
+    pounce.run("myapp:app", host="127.0.0.1", port=8000, workers=4)
+```
+
+For a desktop app or tool, use the [embedded server](site/content/docs/deployment/embedded.md).
+The context manager starts one async worker and waits until it accepts
+connections. On exit it drains requests and joins the server thread.
+
+```python
+import pounce
+from myapp import app
+
+with pounce.embedded(app) as server:
+    print(server.url)
+    # Use the server while the context is open.
+```
+
+## Test an application
+
+```python
+import httpx
+from pounce.testing import TestServer
+from myapp import app
+
+def test_homepage():
+    with TestServer(app) as server:
+        assert httpx.get(f"{server.url}/").status_code == 200
+```
+
+The [testing guide](https://lbliii.github.io/pounce/docs/testing/) covers
+the `pounce_server` pytest fixture and multi-instance tests with `RoundRobinTestProxy`.
+
+### Framework compatibility
+
+The integration suite exercises FastAPI, Starlette, Django and Litestar.
 
 | Framework | Status | Features Verified |
 |-----------|--------|-------------------|
 | **FastAPI** 0.135+ | Full | Routing, Pydantic validation, dependency injection, middleware, exception handlers, lifespan, WebSocket, streaming, OpenAPI schema |
 | **Starlette** 1.0+ | Full | Routing, BaseHTTPMiddleware, lifespan with state, streaming, WebSocket, background tasks, exception handlers |
 | **Django** 6.0+ | Full | Async views, URL routing, path params, JSON body, query params, middleware, error handling |
-| **Litestar** 2.21+ | Core | Routing, dependency injection, middleware, lifespan, streaming, exception handlers. WebSocket: known routing issue |
-
-Pounce achieves compatibility through correct ASGI 3.0 implementation — no framework-specific code or workarounds.
-
----
-
-## In-process embedding
-
-Desktop and tool hosts can serve one async worker inside the current process:
-
-```python
-import pounce
-
-with pounce.embedded(app) as server:
-    print(server.url)
-```
-
-`start()` returns after lifespan startup and `pounce.worker.startup` have finished and the listener accepts connections. Startup failures raise the original exception. `stop()` drains a stream that finishes on `pounce.worker.draining` and joins the server thread within `shutdown_timeout`. This helper does not install signal handlers, print a startup banner, or import Kida. It leaves reload and HTTP/3 off. `Server.run()` still prints banners and still honors `POUNCE_APP_NAME`, `POUNCE_APP_TAGLINE`, `POUNCE_APP_VERSION`, and `POUNCE_SIGNAGE`.
-
-See the [embedded server guide](site/content/docs/deployment/embedded.md).
-
----
+| **Litestar** 2.21+ | Core | Routing, dependency injection, middleware, lifespan, streaming, exception handlers. WebSocket routing has a known issue |
 
 ## Performance
 
-Pounce is designed to make the pure-Python request path competitive while keeping
-the server core free of C extensions. In a sustained Chirp-shaped
+In a sustained Chirp-shaped
 [GitHub Actions snapshot](https://github.com/lbliii/pounce/actions/runs/28981909028),
 four Pounce workers completed every request at a fixed 1,000 req/s target:
 
@@ -97,213 +180,14 @@ the uvicorn, Hypercorn, and Granian results, scheduler drops, commands, and raw
 artifact caveats.
 
 Run `pounce bench --workers 4 --compare` to reproduce on your machine.
-For release or PR evidence, use
-`python benchmarks/run_benchmark.py --repeat 5 --artifact-output results.json`
-so the run carries the metadata required by `benchmarks/artifact-schema.json`
-and grouped variance across samples. The scheduled/release workflow adds
-two-minute fixed-rate p50/p99/p999 evidence for Python 3.14 process workers and
-Python 3.14t thread workers, with uvicorn, Hypercorn, and Granian comparisons
-where supported.
 
-Key optimizations in the sync worker path:
-- **Fast HTTP/1.1 parser** — Direct bytes parsing is benchmarked separately from h11 and covers method validation, header size limits, duplicate `Content-Length`, and `Content-Length`/`Transfer-Encoding` ambiguity
-- **Keep-alive connections** — Connection reuse eliminates TCP handshake overhead
-- **Shared socket distribution** — Single accept queue for thread workers avoids macOS SO_REUSEPORT limitations
+## Plan a deployment
 
----
-
-## Installation
-
-```bash
-pip install bengal-pounce
-```
-
-Requires Python 3.14+
-
-**Optional extras:**
-
-```bash
-pip install bengal-pounce[h2]     # HTTP/2 stream multiplexing
-pip install bengal-pounce[ws]     # WebSocket via wsproto
-pip install bengal-pounce[tls]    # TLS with truststore
-pip install bengal-pounce[h3]     # HTTP/3 (QUIC/UDP, requires TLS)
-pip install bengal-pounce[full]   # All protocol extras
-```
-
----
-
-## Quick Start
-
-| Usage | Command |
-|-------|---------|
-| **Programmatic** | `pounce.run("myapp:app")` |
-| **CLI** | `pounce serve --app myapp:app` |
-| **Multi-worker** | `pounce serve --app myapp:app --workers 4` |
-| **TLS** | `pounce serve --app myapp:app --ssl-certfile cert.pem --ssl-keyfile key.pem` |
-| **HTTP/3** | `pounce serve --app myapp:app --http3 --ssl-certfile cert.pem --ssl-keyfile key.pem` |
-| **Dev reload** | `pounce serve --app myapp:app --reload` |
-| **App factory** | `pounce serve --app myapp:create_app()` |
-| **Testing** | `with TestServer(app) as server: ...` |
-
-Most settings also live in `pounce.toml` or `pyproject.toml` under `[tool.pounce]`.
-Run `pounce config schema --output-format toml-template` for every available field.
-
----
-
-## Features
-
-| Feature | Description | Docs |
-|---------|-------------|------|
-| **Deployment** | Production workers, compression, observability, and shutdown behavior | [Deployment →](https://lbliii.github.io/pounce/docs/deployment/) |
-| **Migration** | Move from Uvicorn with similar CLI concepts | [Migrate from Uvicorn →](https://lbliii.github.io/pounce/docs/tutorials/migrate-from-uvicorn/) |
-| **HTTP/1.1** | h11 (async) + fast built-in parser (sync) | [HTTP/1.1 →](https://lbliii.github.io/pounce/docs/protocols/http1/) |
-| **HTTP/2** | Optional stream multiplexing via h2 | [HTTP/2 →](https://lbliii.github.io/pounce/docs/protocols/http2/) |
-| **HTTP/3** | Optional QUIC/UDP via bengal-zoomies, with real-socket lifecycle and benchmark proof | [HTTP/3 →](https://lbliii.github.io/pounce/docs/protocols/http3/) |
-| **WebSocket** | Optional RFC 6455 support via wsproto; WS-over-H2 requires h2 + ws extras | [WebSocket →](https://lbliii.github.io/pounce/docs/protocols/websocket/) |
-| **Static Files** | Pre-compressed files, ETags, range requests | [Static Files →](https://lbliii.github.io/pounce/docs/features/static-files/) |
-| **Middleware** | ASGI3 middleware stack support | [Middleware →](https://lbliii.github.io/pounce/docs/features/middleware/) |
-| **OpenTelemetry** | Optional distributed tracing (OTLP) | [OpenTelemetry →](https://lbliii.github.io/pounce/docs/deployment/observability/) |
-| **Lifecycle Logging** | Structured JSON event logging | [Logging →](https://lbliii.github.io/pounce/docs/features/lifecycle-logging/) |
-| **Graceful Shutdown** | Mode-scoped connection draining for deploys | [Shutdown →](https://lbliii.github.io/pounce/docs/deployment/lifecycle/) |
-| **Dev Error Pages** | Rich tracebacks with syntax highlighting | [Errors →](https://lbliii.github.io/pounce/docs/features/error-pages/) |
-| **TLS** | SSL with truststore integration | [TLS →](https://lbliii.github.io/pounce/docs/configuration/tls/) |
-| **Compression** | zstd (stdlib PEP 784) + gzip + WS compression | [Compression →](https://lbliii.github.io/pounce/docs/deployment/compression/) |
-| **Workers** | Auto-detect: threads (3.14t) or processes (GIL) | [Workers →](https://lbliii.github.io/pounce/docs/deployment/workers/) |
-| **Auto Reload** | Graceful restart on file changes | [Reload →](https://lbliii.github.io/pounce/docs/deployment/lifecycle/) |
-| **Rate Limiting** | Optional per-IP token bucket with 429 responses | [Rate Limiting →](https://lbliii.github.io/pounce/docs/deployment/backpressure/) |
-| **Request Queueing** | Optional bounded queue with 503 load shedding | [Request Queueing →](https://lbliii.github.io/pounce/docs/deployment/backpressure/) |
-| **Prometheus** | Optional `/metrics` endpoint | [Metrics →](https://lbliii.github.io/pounce/docs/deployment/observability/) |
-| **Sentry** | Optional error tracking and performance monitoring | [Sentry →](https://lbliii.github.io/pounce/docs/deployment/observability/) |
-| **Introspection** | Opt-in `/_pounce/info` endpoint for live config, build, and runtime identity (loopback-only by default) | [Introspection →](https://lbliii.github.io/pounce/docs/deployment/observability/) |
-| **Testing** | `TestServer` + pytest fixture for integration tests | [Testing →](https://lbliii.github.io/pounce/docs/testing/) |
-| **Benchmarking** | Built-in `pounce bench` command with comparative analysis | [Bench →](https://lbliii.github.io/pounce/docs/features/) |
-| **Lifecycle Events** | Public API for typed connection/request events | [API →](https://lbliii.github.io/pounce/docs/reference/api/) |
-
-📚 **Full documentation**: [lbliii.github.io/pounce](https://lbliii.github.io/pounce/) | **[Complete Feature List →](https://lbliii.github.io/pounce/docs/features/)**
-
----
-
-## Usage
-
-<details>
-<summary><strong>Programmatic Configuration</strong> — Full control from Python</summary>
-
-```python
-import pounce
-
-pounce.run(
-    "myapp:app",
-    host="0.0.0.0",
-    port=8000,
-    workers=4,
-)
-```
-
-</details>
-
-<details>
-<summary><strong>How It Works</strong> — Adaptive worker model</summary>
-
-With `workers=1`, Pounce uses the direct single-worker async path. With multiple
-workers and `worker_mode="auto"`, **Python 3.14t** resolves to sync thread
-workers in one shared process, while a **GIL build** resolves to async process
-workers using `fork`. The supervisor detects the runtime through
-`sys._is_gil_enabled()`. Pounce does not currently offer a `spawn` or
-`forkserver` process-worker mode; apps must satisfy the
-[pre-fork safety contract](site/content/docs/deployment/workers.md#process-workers-gil).
-Keep pre-fork state fork-safe. Create thread pools and database connections
-in `pounce.worker.startup` after the fork, or set `workers=1`.
-Startup output and `/_pounce/info` expose the resolved model.
-
-`worker_mode="subinterpreter"` is explicit and uses isolated async workers even
-when `workers=1`; embedded `Server` callers must provide an importable
-`app_path="module:attribute"`.
-
-A request flows through: socket accept -> protocol parser -> ASGI scope
-construction -> `app(scope, receive, send)` -> response serialization -> socket write.
-Async workers use h11; sync workers use a fast built-in parser for lower latency.
-
-</details>
-
-<details>
-<summary><strong>Protocol Extras</strong> — Install only what you need</summary>
-
-| Protocol | Backend | Install |
-|----------|---------|---------|
-| HTTP/1.1 | h11 (async) / fast built-in parser (sync) | built-in |
-| HTTP/2 | h2 (stream multiplexing, priority signals) | `bengal-pounce[h2]` |
-| WebSocket | wsproto (HTTP/1 WebSocket; WS-over-H2 also requires h2) | `bengal-pounce[ws]` |
-| TLS | stdlib ssl + truststore | `bengal-pounce[tls]` |
-| HTTP/3 | bengal-zoomies (QUIC/UDP) | `bengal-pounce[h3]` |
-| All | Everything above | `bengal-pounce[full]` |
-
-Compression uses Python 3.14's stdlib `compression.zstd` — zero external dependencies.
-
-</details>
-
-<details>
-<summary><strong>Testing</strong> — Real server for integration tests</summary>
-
-```python
-from pounce.testing import RoundRobinTestProxy, TestServer
-import httpx
-
-def test_homepage(my_app):
-    with TestServer(my_app) as server:
-        resp = httpx.get(f"{server.url}/")
-        assert resp.status_code == 200
-```
-
-The `pounce_server` pytest fixture is auto-registered when pounce is installed:
-
-```python
-def test_api(pounce_server, my_app):
-    server = pounce_server(my_app)
-    resp = httpx.get(f"{server.url}/health")
-    assert resp.status_code == 200
-```
-
-For multi-instance HTTP/SSE tests, run two `TestServer` instances behind
-`RoundRobinTestProxy([first, second])`; each new TCP connection is pinned to
-the next backend.
-
-</details>
-
----
-
-## Key Ideas
-
-- **Free-threading first.** Threads, not processes. One interpreter, N event loops, and a
-  frozen shared `ServerConfig`. On GIL builds, falls back to multi-process automatically.
-- **Pure Python.** No Rust, no C extensions in the server core. Debuggable, hackable,
-  readable.
-- **Typed end-to-end.** Frozen config, typed ASGI definitions, and no new type suppressions without review.
-- **Lean dependencies.** Two required runtime deps: `h11` for HTTP/1.1 parsing and `milo-cli` for the CLI. The request hot path depends only on `h11`; everything else is optional.
-- **Observable by design.** Lifecycle events are public API — `from pounce import BufferedCollector, ResponseCompleted`. Frameworks build dashboards on typed events, not log parsing.
-- **Framework tested.** Verified against FastAPI, Starlette, Django, and Litestar with 48 integration tests.
-- **Optional helpers.** Static files, middleware, rate limiting, request queueing,
-  Prometheus metrics, Sentry, and OpenTelemetry are available without becoming
-  mandatory request-path dependencies.
-
----
-
-## Documentation
-
-📚 **[lbliii.github.io/pounce](https://lbliii.github.io/pounce/)**
-
-| Section | Description |
-|---------|-------------|
-| [Get Started](https://lbliii.github.io/pounce/docs/get-started/) | Installation and quickstart |
-| [Protocols](https://lbliii.github.io/pounce/docs/protocols/) | HTTP/1.1, HTTP/2, WebSocket, HTTP/3 |
-| [Configuration](https://lbliii.github.io/pounce/docs/configuration/) | Server config, TLS, CLI |
-| [Deployment](https://lbliii.github.io/pounce/docs/deployment/) | Workers, compression, production |
-| [Extending](https://lbliii.github.io/pounce/docs/extending/) | ASGI bridge, custom protocols |
-| [Tutorials](https://lbliii.github.io/pounce/docs/tutorials/) | Uvicorn migration guide |
-| [Troubleshooting](https://lbliii.github.io/pounce/docs/troubleshooting/) | Common issues and fixes |
-| [Reference](https://lbliii.github.io/pounce/docs/reference/) | API documentation |
-| [About](https://lbliii.github.io/pounce/docs/about/) | Architecture, performance, FAQ |
-
----
+- [Workers and lifecycle](https://lbliii.github.io/pounce/docs/deployment/) covers worker selection, compression and connection draining.
+- [Backpressure](https://lbliii.github.io/pounce/docs/deployment/backpressure/) covers rate limits, request queues and load shedding.
+- [Observability](https://lbliii.github.io/pounce/docs/deployment/observability/) covers Prometheus, Sentry and OpenTelemetry.
+- [API reference](https://lbliii.github.io/pounce/docs/reference/api/) documents typed events such as `ResponseCompleted`.
+- [Troubleshooting](https://lbliii.github.io/pounce/docs/troubleshooting/) covers common configuration and runtime problems.
 
 ## Development
 
@@ -311,14 +195,12 @@ the next backend.
 git clone https://github.com/lbliii/pounce.git
 cd pounce
 uv sync --group dev
-pytest
+uv run pytest
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, feedback loops, and recipes
-(how to add a test, a config field, or an error). Read [AGENTS.md](AGENTS.md)
-for the project's design philosophy and stop-and-ask escape hatches.
-
----
+See [Contributing](CONTRIBUTING.md) for setup and testing recipes.
+Pounce is in **beta**. Check the [reference](https://lbliii.github.io/pounce/docs/reference/)
+before upgrading.
 
 ## License
 
