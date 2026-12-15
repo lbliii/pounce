@@ -53,6 +53,11 @@ def verify() -> None:
     # shadowing and assets that would only work at the domain root.
     home = (public / "index.html").read_text()
     guide = (public / "docs/get-started/index.html").read_text()
+    for path in ("docs-theme/local/js/plume-motion.js", "docs-assets/components/plume-motion.css"):
+        if home.count(prefix + path + "?v=") != 1 or not (public / path).is_file() or path in guide:
+            raise ValueError(f"Expected one versioned homepage-only asset for {path}")
+    if 'data-plume-timeline="pounce-trace"' not in home or 'id="elapsed"' not in home:
+        raise ValueError("Missing the interactive response trace")
     assets = "docs-presentation/stride/"
     for file in ("styles/product.css", "scripts/navigation.js", "scripts/trace.js"):
         if prefix + assets + file not in home or not (public / assets / file).is_file():

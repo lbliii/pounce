@@ -14,7 +14,7 @@
         <a href="/docs/deployment/">Plan a deployment</a>
       </div>
     </div>
-    <figure>
+    <figure data-plume-timeline="pounce-trace">
       <div class="scope">
         <div class="labtitle">
           <span class="small">Fig. 01 &nbsp; / &nbsp; Stream simulator</span>
@@ -22,7 +22,10 @@
         </div>
         <div class="screen">
           {% include "partials/motion_study.html" %}
-          <div class="scan"></div>
+        </div>
+        <div class="scrub" hidden>
+          <input id="elapsed" type="range" min="0" max="1000" step="1" value="1000"
+                 aria-label="Trace time" aria-describedby="explain">
         </div>
         <div class="output">
           <div class="chunk arrived" id="first">first <span>0.00 s</span></div>
@@ -59,6 +62,7 @@
    {{ node | doc_body | boost_doc_links }}
  </section>
  {% include "partials/site_footer.html" %}
+ {% include "runtime/motion.html" %}
  <script src="/docs-presentation/stride/scripts/trace.js" defer nonce="{{ csp_nonce() }}"></script>
 </div>
 {% end %}

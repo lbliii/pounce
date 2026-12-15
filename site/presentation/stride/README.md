@@ -2,6 +2,8 @@
 
 Stride uses the Docs layout for navigation, search and reading tools. Vanilla provides the base palette. The local pack owns the header and artwork. The motion study keeps its dark background. The guides, search and installation example honor the reader’s appearance setting.
 
+The homepage includes Furatena’s `runtime/motion.html` before the deferred trace script. Scrub the trace with the slider or arrow keys. Switch modes halfway through to compare delivery at a fixed instant. Pause and resume the sweep or run it again. Reduced motion keeps direct seeking and skips automatic playback.
+
 The homepage script replays the one-second pause in the ASGI example. Streaming shows each write as it arrives. Buffered shows both together at the end. These times are simulated. No server starts and no timing data is collected. With scripts disabled, the completed streaming trace and the example remain readable.
 
 The illustration lives in `templates/partials/motion_study.html`. If the pause in `site/content/_index.md` changes, update the time scale, accessible description, animation and replay together.

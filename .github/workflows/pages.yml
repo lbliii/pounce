@@ -48,6 +48,11 @@ jobs:
           "$RUNNER_TEMP/publisher/bin/python" -m furatena.catalog.preview_audit site/pages \
             --site-url https://lbliii.github.io/pounce
 
+      - name: Exercise the exported motion controls
+        run: |
+          uv run --no-project --with playwright==1.66.0 playwright install --with-deps chromium
+          uv run --no-project --with playwright==1.66.0 python site/check_motion.py site/pages
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
