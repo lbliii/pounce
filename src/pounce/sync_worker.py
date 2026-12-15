@@ -90,7 +90,16 @@ def _send_response_parts(conn: socket.socket, head: bytes, body: bytes) -> None:
     downstream backpressure. Preserve the allocation-free one-call fast path,
     then use ``sendall`` only for the unsent suffix.
     """
-    sent = conn.sendmsg([head, body])
+    # Only a failure of the initial sendmsg permits retrying the whole
+    # response. Once a prefix is on the wire, a suffix failure must close
+    # the connection instead of appending a second status line.
+    try:
+        sent = conn.sendmsg([head, body])
+    except TimeoutError:
+        raise
+    except OSError:
+        conn.sendall(head + body)
+        return
     total = len(head) + len(body)
     if sent >= total:
         return
@@ -1348,14 +1357,9 @@ class SyncWorker:
             server_header=self._config.server_header,
             date_header=date_hdr,
         )
-        try:
-            if hasattr(conn, "sendmsg"):
-                _send_response_parts(conn, head, body_bytes)
-            else:
-                conn.sendall(head + body_bytes)
-        except TimeoutError:
-            raise
-        except OSError:
+        if hasattr(conn, "sendmsg") and not isinstance(conn, ssl.SSLSocket):
+            _send_response_parts(conn, head, body_bytes)
+        else:
             conn.sendall(head + body_bytes)
         if type(self._lifecycle) is NoopCollector and not self._config.access_log:
             return
