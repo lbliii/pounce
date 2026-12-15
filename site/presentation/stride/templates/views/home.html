@@ -1,23 +1,14 @@
 {% extends "layouts/docs_app.html" %}
-{% from "partials/docs_nav_icons.html" import docs_icon %}
 {% block page_root_inner %}
 <a class="skip-link" href="#page-content">Skip to main content</a>
+{% include "partials/docs_shell_nav.html" %}
 <div class="stride-home" hx-boost="false">
  <div class="night">
-  <header class="bar">
-    <a class="logo" href="/">{% include "partials/mark.html" %}{{ site_name }}</a>
-    <nav class="links" aria-label="Pounce">
-      <a href="/docs/">Docs</a>
-      <a class="deployment" href="/docs/deployment/">Deployment</a>
-      <a href="https://github.com/lbliii/pounce">GitHub ↗</a>
-      <button type="button" class="nav-search-trigger" aria-label="Search documentation">{{ docs_icon("search") }}</button>
-    </nav>
-  </header>
   <section class="stride-lead" id="page-content">
     <div class="intro">
       <div class="eyebrow">Python ASGI server</div>
       <h1>Watch a<br>response<br><em>arrive.</em></h1>
-      <p>Run your ASGI app with Pounce. Send two chunks a second apart and see when each one reaches the client.</p>
+      <p>Pounce serves Python ASGI apps. Try the simulator to see how a proxy can change when a client receives each chunk.</p>
       <div class="actions">
         <a class="cta" href="/docs/get-started/">Run an app →</a>
         <a href="/docs/deployment/">Plan a deployment</a>
@@ -58,11 +49,12 @@
     </div>
     <p>The app pauses between writes. If a proxy buffers the response, both chunks can arrive together.
       Compare direct and proxied requests with <code>curl -N</code>.
-      <a href="/docs/deployment/lifecycle/">Explore graceful shutdown →</a>
+      <a href="/use-cases/streaming/">Run the streaming example →</a>
     </p>
   </aside>
  </div>
- <section class="guide">
+ {% include "partials/discover.html" %}
+  <section class="guide">
    <h2>Run it locally</h2>
    {{ node | doc_body | boost_doc_links }}
  </section>

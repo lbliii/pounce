@@ -54,13 +54,37 @@ def verify() -> None:
     home = (public / "index.html").read_text()
     guide = (public / "docs/get-started/index.html").read_text()
     assets = "docs-presentation/stride/"
-    for file in ("styles/product.css", "scripts/trace.js"):
+    for file in ("styles/product.css", "scripts/navigation.js", "scripts/trace.js"):
         if prefix + assets + file not in home or not (public / assets / file).is_file():
             raise ValueError(f"Check the stride homepage asset {file} under {prefix}")
     if prefix + assets + "styles/product.css" not in guide or "data-reader-bar" not in guide:
         raise ValueError("Restore the stride header and stylesheet on the Docs reader")
     if assets + "scripts/trace.js" in guide:
         raise ValueError("Load the stride demo only on the homepage")
+
+    # Visitors must be able to reach the same stories from the cover and reader.
+    entries = json.loads((public / "search.json").read_text())["entries"]
+    indexed = {entry["url"] for entry in entries}
+    for route in (
+        "product/",
+        "product/lifecycle/",
+        "product/server/",
+        "product/workers/",
+        "use-cases/",
+        "use-cases/desktop/",
+        "use-cases/migration/",
+        "use-cases/streaming/",
+    ):
+        href = f'href="{prefix}{route}"'
+        if href not in home or href not in guide:
+            raise ValueError(f"Restore {route} in the site navigation")
+        page = public / route
+        html = (page / "index.html").read_text()
+        if 'class="story-head"' not in html or assets + "scripts/navigation.js" not in html:
+            raise ValueError(f"Check the product template and menu for {route}")
+        if origin + route not in indexed or not (page / "index.md").is_file():
+            raise ValueError(f"Restore search and Markdown for {route}")
+
     for name in ("llms.txt", "sitemap.xml"):
         if not (public / name).stat().st_size:
             raise ValueError(f"Empty {name}")

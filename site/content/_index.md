@@ -1,6 +1,6 @@
 ---
 title: Pounce | Python ASGI server
-description: Run the app locally, watch the first chunk arrive and check what happens to open requests during shutdown.
+description: "Run a Python ASGI app, stream responses, choose a worker model and manage open connections during deployment."
 layout: home
 ---
 
@@ -8,49 +8,19 @@ layout: home
 
 ```bash
 pip install bengal-pounce
+pounce serve --app myapp:app --workers 1 --port 8000
 ```
 
-Save this as `example.py`.
-
-```python
-import asyncio
-
-async def app(scope, receive, send):
-    if scope["type"] == "lifespan":
-        while True:
-            event = await receive()
-            if event["type"] == "lifespan.startup":
-                await send({"type": "lifespan.startup.complete"})
-            elif event["type"] == "lifespan.shutdown":
-                await send({"type": "lifespan.shutdown.complete"})
-                return
-    if scope["type"] != "http":
-        return
-    await send({"type": "http.response.start", "status": 200, "headers": []})
-    await send({"type": "http.response.body", "body": b"first\n", "more_body": True})
-    await asyncio.sleep(1)
-    await send({"type": "http.response.body", "body": b"last\n"})
-```
-
-Start `pounce serve --app example:app --port 8000 --worker-mode async` and run `curl -N http://127.0.0.1:8000/` in another
-terminal. Watch for **first** followed by **last**. Repeat through your proxy
-to check buffering. [Review drain behavior](/docs/deployment/lifecycle/)
-before replacing an existing server.
+Use the command above if `myapp.py` exports an ASGI callable named `app`. Starting from scratch? [Run the two-line stream](/use-cases/streaming/) with the same pause as the simulator.
 
 ## Choose a protocol
 
-Pounce includes HTTP/1.1. Install the extras your application needs.
+HTTP/1.1 comes with Pounce. Add only the protocols you use.
 
-| Protocol | Install |
-| --- | --- |
-| HTTP/2 | `pip install 'bengal-pounce[h2]'` |
-| WebSocket | `pip install 'bengal-pounce[ws]'` |
-| TLS | `pip install 'bengal-pounce[tls]'` |
-| HTTP/3 over QUIC | `pip install 'bengal-pounce[h3]'` |
+- HTTP/2 with `bengal-pounce[h2]`
+- WebSocket with `bengal-pounce[ws]`
+- TLS with `bengal-pounce[tls]`
+- HTTP/3 over QUIC with `bengal-pounce[h3]`
+- All protocol extras with `bengal-pounce[full]`
 
-## Continue
-
-- [Run an app](/docs/get-started/)
-- [Plan a deployment](/docs/deployment/)
-- [Browse the documentation](/docs/)
-- [How Pounce works](https://github.com/lbliii/pounce/blob/main/docs/architecture-guide.md)
+[Explore the server](/product/) · [See use cases](/use-cases/) · [Browse the documentation](/docs/)
