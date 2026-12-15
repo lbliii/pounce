@@ -8,11 +8,15 @@
       "files": [
         "README.md",
         "benchmarks/README.md",
-        "site/content/docs/about/performance.md"
+        "benchmarks/RESULTS.md",
+        "site/content/_index.md",
+        "site/content/docs/about/comparison.md",
+        "site/content/docs/about/performance.md",
+        "site/content/product/workers.md"
       ],
-      "patterns": ["req/s", "45% less"],
-      "proof": "GitHub Actions run 28981909028 retains four schema-validated artifacts for commit fd826630: Python 3.14 process and 3.14t thread lanes, hello and Chirp workloads, three 120-second fixed-rate samples per server at 1,000 scheduled req/s. The docs publish the Chirp medians and explicitly retain scheduler drops, platform, workload, command shape, and fixed-rate caveats.",
-      "notes": "This is a GitHub-hosted Ubuntu fixed-rate snapshot, not a capacity benchmark or universal target. Published releases attach equivalent raw artifacts; do not detach the numbers from the run link and caveats."
+      "patterns": ["req/s"],
+      "proof": "GitHub Actions run 49617153484 and the macOS comparison measured Pounce 36e0e9288465c2664aa1c124c47f7fb609a2b6d2 on December 15, 2026. The samples in benchmarks/artifacts/2026-12-15-main cover hello and forum traffic at 1,000 req/s on Ubuntu plus six local profiles on each Python build. tests/unit/test_comparison_profile.py regenerates the tables and checks the published values.",
+      "notes": "Compare servers within one workload, host and Python build. The Linux rate is fixed. The short macOS runs share a busy host. Report trial ranges and unsent schedules. First SSE events precede page traffic."
     },
     {
       "id": "parser-microbenchmark-snapshot",

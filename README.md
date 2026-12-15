@@ -163,23 +163,38 @@ The integration suite exercises FastAPI, Starlette, Django and Litestar.
 
 ## Performance
 
-In a sustained Chirp-shaped
-[GitHub Actions snapshot](https://github.com/lbliii/pounce/actions/runs/28981909028),
-four Pounce workers completed every request at a fixed 1,000 req/s target:
+At 1,000 forum requests per second on free-threaded Python, Pounce had
+the lowest median p99 and peak RSS in the
+[December 15, 2026 Linux run](https://github.com/lbliii/pounce/actions/runs/49617153484).
+The memory difference was larger than the latency difference. Pounce used
+**65.3 MiB** and base Uvicorn used **312.0 MiB**. Uvicorn led on p99 for
+the simpler hello response on the same Python build.
+On stock Python, Uvicorn and Hypercorn both had lower forum p99 than
+Pounce. All servers completed the Linux tests without drops or errors.
 
-| Python / Pounce mode | Completed req/s | p99 | p999 | Peak RSS | Errors |
-|---|---:|---:|---:|---:|---:|
-| 3.14 / processes | 1,000 | 0.436 ms | 0.721 ms | 196.7 MiB | 0 |
-| 3.14t / threads | 1,000 | 0.443 ms | 0.521 ms | 108.0 MiB | 0 |
+| Python | Server | p99 | p99.9 | Peak RSS | Drops |
+|---|---|---:|---:|---:|---:|
+| 3.14t | Pounce | 0.448 ms | 0.517 ms | 65.3 MiB | 0 |
+| 3.14t | Uvicorn | 0.481 ms | 0.531 ms | 312.0 MiB | 0 |
+| 3.14t | Hypercorn | 0.590 ms | 0.710 ms | 317.1 MiB | 0 |
+| 3.14 | Pounce | 0.775 ms | 0.855 ms | 184.4 MiB | 0 |
+| 3.14 | Uvicorn | 0.731 ms | 0.819 ms | 233.9 MiB | 0 |
+| 3.14 | Hypercorn | 0.751 ms | 0.840 ms | 240.9 MiB | 0 |
+| 3.14 | Granian | 0.920 ms | 1.090 ms | 283.1 MiB | 0 |
 
-The thread-mode sample used about 45% less aggregate peak RSS than the process
-sample. These are medians from three 120-second samples on GitHub-hosted Ubuntu
-runners with four persistent connections, not maximum-throughput results or
-universal targets. The [benchmark evidence notes](benchmarks/README.md) include
-the uvicorn, Hypercorn, and Granian results, scheduler drops, commands, and raw
-artifact caveats.
+Medians cover three 120-second trials on GitHub-hosted Ubuntu with four
+workers and four persistent connections. RSS sums server processes and can
+count shared memory more than once. Drops count unsent requests out of
+360,000 scheduled per row. The fixed rate measures latency at a chosen load.
 
-Run `pounce bench --workers 4 --compare` to reproduce on your machine.
+In a separate uncapped test on a busy Mac, Pounce on Python 3.14t served
+**25,425 forum requests/s** at **53.7 MiB** with four workers and 32
+connections. It used the least memory. Both Uvicorn configurations and
+Granian served more pages per second. Pounce ranged from 20,486 to 38,027
+requests/s over three short trials.
+
+[All results, including streaming, ranges and errors](benchmarks/RESULTS.md) ·
+[Reproduce the comparisons](benchmarks/README.md#benchmark-results)
 
 ## Plan a deployment
 

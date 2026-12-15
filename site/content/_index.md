@@ -23,4 +23,10 @@ HTTP/1.1 comes with Pounce. Add only the protocols you use.
 - HTTP/3 over QUIC with `bengal-pounce[h3]`
 - All protocol extras with `bengal-pounce[full]`
 
+## Compare worker performance
+
+Four Pounce threads on Python 3.14t served 1,000 forum requests per second
+with **0.448 ms p99 latency** and **65.3 MiB peak RSS** in the December 15
+Linux test. [Compare servers, workloads and trial ranges](/docs/about/performance/).
+
 [Explore the server](/product/) · [See use cases](/use-cases/) · [Browse the documentation](/docs/)

@@ -31,4 +31,8 @@ A process-local cache has different behavior in those two setups. Confirm where 
 
 Replay the same traffic mix. Compare tail latency, error rate, total memory and database pool usage. Include slow responses and long connections if real clients use them.
 
+In the [December streaming comparison](/docs/about/performance/), four async
+threads delivered the first event sooner than four sync threads. Sync used
+less memory. Try both modes with your own mix of pages and live updates.
+
 [Read the worker guide](/docs/deployment/workers/) · [Plan a server migration](/use-cases/migration/)
