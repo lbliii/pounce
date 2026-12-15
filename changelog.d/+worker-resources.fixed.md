@@ -1,1 +1,0 @@
-Threaded reloads now wait for replacement workers to initialize and begin listening before retiring the previous generation. A failed replacement leaves healthy workers serving. Async workers release loop-local resources on listener failure and share the drain deadline with shutdown hooks.
