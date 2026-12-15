@@ -2,6 +2,8 @@
 
 Throughput, memory, and streaming stress tests for pounce.
 
+[HTTP startup and partial response writes](../docs/design/streaming-findings.md)
+
 ## Quick Start
 
 ### Worker fairness and stream recovery
