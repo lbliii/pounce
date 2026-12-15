@@ -7,6 +7,116 @@ Throughput, memory, and streaming stress tests for pounce.
 
 ## Quick Start
 
+### SSE broadcast comparison
+
+Run from the checkout with an isolated Python 3.14t environment. Install
+`benchmarks/comparison-requirements.txt` there. The comparison uses this
+checkout's Pounce and requires uvloop for the client.
+
+```sh
+PYTHON_GIL=0 PYTHONPATH=src python -m benchmarks.compare_fanout \
+    --output .benchmarks/sse-comparison --rounds 8 --steps 40
+```
+
+A separate driver process checks numbered HTTP/1.1 SSE frames from a
+single ASGI worker. All servers run the same loop-local feed. The Pounce
+batch case binds its private fanout group at response start. All other
+configurations run without the binding. Access logs and compression are
+off. Granian uses one runtime thread and a backpressure limit of 4,096 so
+the trigger request can enter alongside 1,024 streams.
+
+The driver limits concurrent handshakes to 16. It grows a pool of live
+TCP connections and waits for every complete frame before triggering
+the next broadcast. A missing, duplicate or malformed frame fails the trial.
+The output directory contains server logs and a checkpointed
+`results.json`. Check `complete` before analyzing. Use a fresh directory
+per comparison. The default eight configurations rotate through all
+positions in eight rounds. Payload order reverses each round.
+
+`first_ms` and `last_ms` run from the HTTP trigger to the first and last
+verified event at the client. `cpu_ms` is the serving process CPU time
+between triggers, including native serving threads. The client and server
+share the host. These are synthetic local snapshots of established-stream
+delivery. They cannot establish maximum sustained throughput, connection
+capacity, or behavior under slow readers.
+
+### Multicore SSE fanout
+
+Use the same environment as the broadcast comparison above.
+
+```sh
+PYTHON_GIL=0 PYTHONPATH=src python -m benchmarks.compare_multicore \
+    --workers 1 2 4 --viewers 16 128 512 1024 --steps 30 --rounds 4 \
+    --output .benchmarks/sse-multicore
+```
+
+The client discovers one persistent control connection per actual worker.
+Ordinary configurations receive concurrent HTTP triggers, one per worker.
+The private Pounce hub receives one HTTP trigger in total and shares its
+immutable event with all active worker loops. Each timed trial checks worker
+identity, GIL state, subscriber distribution and frame order. Use the host
+CPU and thread time deltas alongside last-reader latency. Count each worker
+process once for CPU cost. Native helper threads contribute to process CPU
+and are excluded from the Python event-loop thread total.
+
+Compare `pounce-shared` (one waiting iterator per stream) with `pounce-direct`
+(one loop callback writes to ready peers). Both use one trigger and the same
+synchronous check per data event. For a separate diagnostic, count CPython
+`PY_RESUME` events on the streaming application coroutine between timed
+boundaries. Leave tracing off when comparing latency.
+
+```sh
+SSE_TRACE=1 PYTHON_GIL=0 PYTHONPATH=src python -m benchmarks.compare_multicore \
+    --workers 1 4 --viewers 16 128 512 1024 --servers pounce-direct pounce-shared \
+    --rounds 1 --steps 8 --sizes 112 --output .benchmarks/sse-wakeups
+```
+
+To compare the previous direct path with opt-in `pounce-chunks`, distribute
+the clients across four uvloop threads. Each thread verifies every numbered
+event. The last timestamp is taken after the entire burst has reached every
+reader. A burst of four means four separate SSE events per trigger. Ordinary
+ASGI servers receive one body send per event. The Pounce hubs receive one
+publish per event. Compare per-trigger latency and CPU at the same burst size.
+
+```sh
+PYTHON_GIL=0 PYTHONPATH=src python -m benchmarks.compare_multicore \
+    --loops 4 --servers pounce-direct granian-uvloop pounce-chunks uvicorn-native hypercorn-uvloop \
+    --workers 1 2 4 --viewers 16 128 512 1024 --rounds 4 --steps 20 \
+    --bursts 1 4 --sizes 112 1024 --output .benchmarks/sse-chunks
+```
+
+The private `pounce-grouped` configuration uses one `publish_many` per
+trigger. Use it alongside `pounce-chunks` to compare work per publication at
+a fixed worker count. The client validates the same SSE events regardless
+of HTTP chunk boundaries.
+
+```sh
+PYTHON_GIL=0 PYTHONPATH=src python -m benchmarks.compare_multicore \
+    --loops 4 --servers pounce-chunks granian-uvloop pounce-grouped uvicorn-native hypercorn-uvloop \
+    --workers 1 2 4 --viewers 16 128 512 1024 --rounds 4 --steps 20 \
+    --bursts 1 4 --sizes 112 1024 --output .benchmarks/sse-scaling
+```
+
+For a separate diagnostic, measure publication and each worker callback
+with the monotonic clock and thread CPU clock. Pause the client loops for
+20 ms after the trigger response on alternating requests. Each loop still
+checks every byte after release. Pair the callbacks with trigger timestamps
+and compare server completion with active and paused clients. Do not pool
+these timings with the ordinary sweep or use paused latency to rank servers.
+
+```sh
+SSE_PHASES=1 PYTHON_GIL=0 PYTHONPATH=src python -m benchmarks.compare_multicore \
+    --loops 4 --workers 2 4 --viewers 1024 --servers pounce-chunks pounce-grouped \
+    --rounds 2 --steps 30 --sizes 112 --bursts 1 4 --hold --output .benchmarks/sse-phases
+```
+
+The output is a local snapshot. The client waits for all established streams
+on loopback before publishing again. Subscriber connections use the real
+listener with no manual balancing. Use a new directory, or add `--resume`
+to continue the same configuration and source after an interruption.
+Failed attempts remain in the checkpoint. See `docs/design/sse-fanout.md`
+for limits on the shared path.
+
 ### Worker fairness and stream recovery
 
 Use free-threaded CPython 3.14 with the GIL disabled. The generated

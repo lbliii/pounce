@@ -1,4 +1,4 @@
-"""Pre-built HTTP response framing for the fused sync path.
+"""Pre-built HTTP response framing for the fused sync and opt-in SSE paths.
 
 Bypasses H1Protocol/h11 for the hot path — serializes response directly
 to avoid protocol state machine overhead. Date header cached per-second
@@ -6,6 +6,12 @@ to avoid protocol state machine overhead. Date header cached per-second
 """
 
 from email.utils import formatdate
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import h11
+
+    from pounce.protocols import H1Protocol
 
 
 class HeaderInjectionError(ValueError):
@@ -103,3 +109,34 @@ _STATUS_REASONS: dict[int, bytes] = {
     502: b"Bad Gateway",
     503: b"Service Unavailable",
 }
+
+
+class ChunkedSSE:
+    """Reuse verified SSE chunks only inside one HTTP/1 response.
+
+    The first data event must prove this socket uses h11's chunked encoding.
+    Chunked data has no outstanding length counter and leaves SEND_BODY
+    unchanged. Never reuse this object across forwarding calls or responses.
+    The bridge still owns the greeting, EndOfMessage and keep-alive cycle.
+    """
+
+    __slots__ = ("_chunked", "_protocol", "_sending")
+
+    def __init__(self, protocol: H1Protocol) -> None:
+        import h11
+
+        self._protocol = protocol
+        self._sending = h11.SEND_BODY
+        self._chunked = False
+
+    def __call__(self, frame: tuple[h11.Data, bytes, bytes, bytes]) -> bytes:
+        protocol = self._protocol
+        if self._chunked and protocol.our_state is self._sending:
+            return frame[3]
+
+        event, head, tail, wire = frame
+        parts = protocol.send_data_parts(event)
+        if len(parts) == 3 and parts[1] is event.data and parts[0] == head and parts[2] == tail:
+            self._chunked = True
+            return wire
+        return b"".join(parts)

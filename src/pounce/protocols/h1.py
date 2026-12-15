@@ -236,6 +236,15 @@ class H1Protocol:
         ending = self._conn.send(h11.EndOfMessage())
         return payload + ending if ending else payload
 
+    def send_data_parts(self, event: h11.Data) -> list[bytes]:
+        """Account for a prepared immutable bytes event on this connection.
+
+        Data never closes a cycle. Return h11's own list without copying it.
+        """
+        parts = self._conn.send_with_data_passthrough(event)
+        assert parts is not None
+        return parts
+
     def send_body_parts(
         self,
         data: bytes | SendfileRegion,
