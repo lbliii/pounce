@@ -11,6 +11,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.12.0] — 2026-12-15
+
+### Added
+
+- An experimental HTTP/1 SSE transport lets async workers share immutable event buffers across authorized viewers. Each connection retains its own framing checks, backpressure and disconnect handling.
+
+### Changed
+
+- Development reload skips excluded directory trees before scanning files, reducing CPU use in projects with large virtual environments.
+- Headless HTTP/1.1 startup defers HTTP/2 and WebSocket imports until requested and avoids loading the template engine just to size the lifecycle store.
+- Pounce avoids an extra copy for fixed-length HTTP/1 responses and includes an example that limits concurrent rendering work.
+- Pounce’s new Stride homepage lets readers compare streamed and buffered responses and run the same two-chunk example locally. The README pairs the Stride artwork with a runnable streaming example.
+- The Pounce website now connects its homepage, product guides, and practical use cases through dropdown menus in the site and documentation headers.
+- The new getting started guide shows how to stream a response and handle shutdown. Furatena provides searchable HTML and Markdown editions.
+
+### Fixed
+
+- Debug error pages now declare the UTF-8 byte length so clients receive the complete page even when an exception contains non-ASCII text.
+- HTTP and WebSocket requests now receive shallow copies of the ASGI lifespan namespace. Each request owns its top-level keys. Applications that need shared updates can store a synchronized object in lifespan state during startup.
+
+  Pounce worker pools now release request context after thread work finishes, including on free-threaded Python. Use `asyncio.to_thread` to propagate context variables into a specific job.
+- Idle HTTP/1 connections and speculative browser connections no longer occupy a synchronous worker between requests. Single-worker servers now enforce the configured connection limit, refuse readiness on lifespan startup timeout, and retire idle connections during shutdown. Worker and application cleanup share the single-worker shutdown budget.
+
+  Synchronous workers isolate request context on reused event loops. Browser EventSource requests with an explicit event-stream Accept header can enter the async pool before application dispatch, and disconnected clients release their subscriptions.
+
+  Synchronous workers now wake the streaming and WebSocket pool as soon as a connection is ready, removing the polling delay before the first event.
+- Shared documentation links now include page-specific preview images on LinkedIn and X.
+- Sync HTTP workers now close a connection after a failed partial write instead of retrying the entire response and potentially sending duplicate bytes.
+- Sync workers now continue an unexpected streaming response or early hint without invoking the application twice. Streaming and WebSocket connections count toward their original worker's connection limit until they close. A timed-out write releases the connection slot even if the client keeps its socket open.
+- The Docs reader keeps one desktop sidebar across theme changes. Tooltips stay visible without scrolling the outline, and copying code gives clear feedback.
+- The documentation sidebar now lists only documentation sections. Mobile navigation, dark-mode notes and syntax highlighting are easier to read.
+- The round-robin test proxy now closes active connections before waiting for shutdown, preventing hangs with idle keep-alive clients.
+- Threaded reloads now wait for replacement workers to initialize and begin listening before retiring the previous generation. A failed replacement leaves healthy workers serving. Async workers release loop-local resources on listener failure and share the drain deadline with shutdown hooks.
+
+
 ## [0.11.0] — 2026-12-11
 
 ### Added
