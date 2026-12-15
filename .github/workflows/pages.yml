@@ -49,10 +49,15 @@ jobs:
           "$RUNNER_TEMP/publisher/bin/python" -m furatena.catalog.preview_audit site/pages \
             --site-url https://lbliii.github.io/pounce
 
-      - name: Exercise the exported motion controls
+      - name: Check theme screenshots and keyboard controls
+        env:
+          PYTHON_GIL: "0"
         run: |
-          uv run --no-project --with playwright==1.66.0 playwright install --with-deps chromium
-          uv run --no-project --with playwright==1.66.0 python site/check_motion.py site/pages
+          bin="$RUNNER_TEMP/publisher/bin"
+          uv pip install --python "$bin/python" playwright==1.66.0
+          "$bin/playwright" install --with-deps chromium
+          "$bin/python" -m furatena.catalog.theme_audit site/pages --base-path /pounce
+          "$bin/python" site/check_motion.py site/pages
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
