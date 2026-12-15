@@ -29,8 +29,11 @@ from pounce._sendfile import SendfileCallable, SendfileRegion
 from pounce._timeouts import drain_with_timeout
 from pounce._timing import ServerTiming
 from pounce._types import Receive, Send
+from pounce.asgi._fanout import MAX_BODY, SSEFanout, WriteSlot
 from pounce.asgi._scope import build_base_scope
+from pounce.asgi._sse_hub import Subscription
 from pounce.config import ServerConfig
+from pounce.protocols import H1Protocol
 from pounce.protocols._base import BodyReceived, ProtocolHandler, RequestReceived
 
 
@@ -325,8 +328,8 @@ def create_send(
 ) -> Send:
     """Create an ASGI send callable that streams to the transport.
 
-    Streaming-first: each response.body chunk is written immediately.
-    No buffering — the client sees data as soon as the app produces it.
+    Body chunks write immediately by default. An explicitly bound SSE
+    batch can defer a write for one loop turn, still within the send.
 
     Write coalescing: the response head is held back and combined with
     the first body chunk in a single ``writer.write()`` call when the
@@ -344,6 +347,10 @@ def create_send(
         Async callable conforming to the ASGI Send protocol.
 
     """
+    fanout: SSEFanout | None = None
+    bound_reader: Subscription | None = None
+    slot: WriteSlot | None = None
+    queued = False
     response_started = False
     response_complete = False
     # Buffer for write coalescing: holds the serialized response head
@@ -441,6 +448,10 @@ def create_send(
 
     async def send(message: dict[str, Any]) -> None:
         nonlocal response_started, response_complete, pending_head, compressor, deferred_start
+        nonlocal fanout, slot, queued, bound_reader
+
+        if queued:
+            raise RuntimeError("Await the pending SSE write before sending another message.")
 
         msg_type = message["type"]
 
@@ -517,6 +528,25 @@ def create_send(
             if state.close_connection:
                 headers = _ensure_connection_close(headers)
 
+            if state.streaming and request_method == b"GET" and status == 200:
+                candidate = SSEFanout.current()
+                if (
+                    candidate is not None
+                    and isinstance(protocol, H1Protocol)
+                    and (
+                        (get_header(headers, b"content-type") or b"")
+                        .partition(b";")[0]
+                        .strip()
+                        .lower()
+                        == b"text/event-stream"
+                        and get_header(headers, b"content-length") is None
+                        and get_header(headers, b"content-encoding") is None
+                    )
+                ):
+                    fanout = candidate
+                    bound_reader = Subscription.current()
+                    slot = WriteSlot(writer, state, protocol)
+
             # Bodyless responses (RFC 9110 §6.4.1): 1xx, 204, 304 MUST NOT
             # contain a message body.  Disable compression so the compressor's
             # flush() doesn't produce gzip/zstd trailer bytes that h11 would
@@ -558,15 +588,15 @@ def create_send(
             pending_head = _build_head(status, headers)
 
         elif msg_type == "http.response.body":
-            _req_ctx = (
-                f" ({request_method.decode(errors='replace')} "
-                f"{request_path.decode(errors='replace')})"
-            )
-            if not response_started:
-                raise RuntimeError(
-                    f"Received http.response.body before http.response.start{_req_ctx}"
+            if not response_started or response_complete:
+                _req_ctx = (
+                    f" ({request_method.decode(errors='replace')} "
+                    f"{request_path.decode(errors='replace')})"
                 )
-            if response_complete:
+                if not response_started:
+                    raise RuntimeError(
+                        f"Received http.response.body before http.response.start{_req_ctx}"
+                    )
                 raise RuntimeError(
                     f"Received http.response.body after response is complete{_req_ctx}"
                 )
@@ -610,21 +640,65 @@ def create_send(
             elif compressor is not None and not more_body:
                 body = compressor.flush()
 
-            raw = protocol.send_body(body, more=more_body)
+            # The first write retains head coalescing, and the final write
+            # retains the normal EndOfMessage path. Each socket drains alone.
+            if (
+                fanout is not None
+                and not pending_head
+                and more_body
+                and compressor is None
+                and type(body) is bytes
+                and 0 < original_len <= MAX_BODY
+                and body.startswith(b"data:")
+                and slot is not None
+            ):
+                if state.client_disconnected:
+                    return
+                queued = True
+                try:
+                    task = None
+                    if fanout.batch:
+                        task = asyncio.current_task()
+                        if task is None:
+                            raise RuntimeError(
+                                "Batched SSE delivery requires a running asyncio sender task."
+                            )
+                        slot.cancellations = task.cancelling()
+                        if slot.cancellations:
+                            # Surface a pending cancellation before queueing.
+                            # Handled requests can remain counted on the task.
+                            await asyncio.sleep(0)
+                            slot.cancellations = task.cancelling()
+                    fanout.submit(slot, body, task)
+                    # Queue our continuation directly behind the flush,
+                    # without allocating a private Future and resolving it.
+                    while slot.task is not None:
+                        await asyncio.sleep(0)
+                    if slot.error is not None:
+                        raise slot.error
+                    if not slot.accepted:
+                        return
+                finally:
+                    if slot.task is not None:
+                        fanout.discard(slot)
+                    slot.error = None
+                    queued = False
+            else:
+                raw = protocol.send_body(body, more=more_body)
 
-            # Write coalescing: combine pending head + body into one write
-            if pending_head:
-                if raw and len(pending_head) + len(raw) <= _COALESCE_THRESHOLD:
-                    # Small enough to coalesce — single write
-                    writer.write(pending_head + raw)
-                else:
-                    # Too large or no body — flush head, then body
-                    writer.write(pending_head)
-                    if raw:
-                        writer.write(raw)
-                pending_head = b""
-            elif raw:
-                writer.write(raw)
+                # Write coalescing: combine pending head + body into one write
+                if pending_head:
+                    if raw and len(pending_head) + len(raw) <= _COALESCE_THRESHOLD:
+                        # Small enough to coalesce — single write
+                        writer.write(pending_head + raw)
+                    else:
+                        # Too large or no body — flush head, then body
+                        writer.write(pending_head)
+                        if raw:
+                            writer.write(raw)
+                    pending_head = b""
+                elif raw:
+                    writer.write(raw)
 
             # Back-pressure: drain when the transport buffer is large.
             # Avoids unbounded memory growth for streaming responses
@@ -637,6 +711,35 @@ def create_send(
             if not more_body:
                 response_complete = True
                 state.response_complete = True
+
+        elif msg_type == "pounce.sse.forward":
+            # Explicit delegation after the initial body. The application
+            # retains ownership of response completion and disconnect cleanup.
+            reader = message.get("subscription")
+            authorize = message.get("authorize")
+            if (
+                not isinstance(reader, Subscription)
+                or fanout is None
+                or reader is not bound_reader
+                or reader is not Subscription.current()
+                or reader._channel.group is not fanout
+                or SSEFanout.current() is not fanout
+                or slot is None
+                or pending_head
+                or compressor is not None
+                or response_complete
+                or not callable(authorize)
+            ):
+                raise RuntimeError("Expected an open hub SSE stream and synchronous authorizer.")
+            if writer.is_closing() or state.client_disconnected:
+                return
+            queued = True
+            try:
+                await reader._forward(
+                    slot, authorize, _DRAIN_THRESHOLD, write_timeout, drain_with_timeout
+                )
+            finally:
+                queued = False
 
         elif msg_type == "pounce.response.sendfile":
             _req_ctx = (
