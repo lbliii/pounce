@@ -59,6 +59,31 @@ site:
         label: Embedded servers
         blurb: Open a local interface only after the listener is ready.
         icon: book-open
+# Keep the product walkthroughs searchable without making them reader sections.
+catalog:
+  append_unlisted: false
+  sections:
+  - id: get-started
+  - id: about
+  - id: features
+    icon: sparkle
+  - id: protocols
+    icon: link
+  - id: configuration
+    icon: list
+  - id: deployment
+    icon: rocket
+  - id: testing
+  - id: tutorials
+  - id: troubleshooting
+    icon: activity
+    label: Troubleshoot
+  - id: extending
+    icon: cube
+  - id: reference
+    icon: article
+  - id: api
+
 mounts: mounts.yaml
 
 # Explicit slugs keep the product layout in frozen catalogs.
