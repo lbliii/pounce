@@ -41,5 +41,5 @@ Thumbs.db
 .dori/local/
 .dori/events/
 
-# Isolated Furatena checkout for documentation
+# Isolated Furatena environment for documentation
 /.publisher/
