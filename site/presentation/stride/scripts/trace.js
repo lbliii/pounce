@@ -1,72 +1,88 @@
-// Replay the two ASGI writes in the guide. Times are illustrative, never measured.
+// One second of illustrative ASGI time. The client only sees delivered writes.
 (() => {
-  const chart = document.querySelector(".stride-home figure");
-  const controls = chart?.querySelector(".controls");
-  if (!controls?.hidden) return;
-
-  const clock = chart.querySelector("#clock");
-  const play = chart.querySelector("#play");
-  const modes = chart.querySelectorAll("[data-mode]");
-  const first = chart.querySelector("#point1");
-  const note = chart.querySelector("#explain");
-  const direct = note.textContent;
-  let buffered = false;
-  let running = false;
-
-  function chunk(id, point, time) {
-    const row = chart.querySelector(id);
-    row.querySelector("span").textContent = time ?? "waiting";
-    row.classList.toggle("arrived", time !== null);
-    chart.querySelector(point).style.opacity = time === null ? "0" : "1";
-  }
-
-  function run() {
-    if (running) return;
-    running = true;
-    controls
-      .querySelectorAll("button")
-      .forEach((b) => b.setAttribute("aria-disabled", "true"));
-    play.querySelector("span").textContent = "Running…";
-    first.setAttribute("cx", buffered ? "588.8" : "51.2");
-    first.setAttribute("cy", buffered ? "186" : "200");
-    chunk("#first", "#point1", buffered ? null : "0.00 s");
-    chunk("#last", "#point2", null);
-    note.textContent = buffered
-      ? "Buffered · The proxy is holding the first chunk."
-      : "Streaming · The first chunk has arrived.";
-    chart.classList.add("stream");
-    const start = performance.now();
-    function tick() {
-      const elapsed = Math.min(1, (performance.now() - start) / 1000);
-      clock.textContent = elapsed.toFixed(2) + " s";
-      if (elapsed < 1) {
-        requestAnimationFrame(tick);
-        return;
+  const motion = window.PlumeMotion;
+  if (!motion?.choreograph || window.pounceTraceRegistered) return;
+  motion.choreograph("pounce-trace", {
+    duration: 1000,
+    tracks: [
+      {target: "sweep", frames: [
+        {transform: "translateX(0px)"}, {transform: "translateX(537.6px)"}
+      ]},
+      {target: "exposure", at: 0, end: .45, stagger: .25, frames: [
+        {opacity: .14}, {opacity: .77, offset: .55}, {opacity: .38}
+      ]}
+    ],
+    setup({root, clock, signal}) {
+      const find = selector => root.querySelector(selector);
+      const time = find("#elapsed");
+      const label = find("#clock");
+      const play = find("#play");
+      const name = play.querySelector("span");
+      const modes = root.querySelectorAll("[data-mode]");
+      const first = find("#point1");
+      const note = find("#explain");
+      // Preserve the original caption and selected mode across history restores.
+      note.dataset.stream ??= note.textContent;
+      const chunks = ["first", "last"].map((id, i) => ({
+        row: find("#" + id), value: find("#" + id + " span"), point: find("#point" + (i+1))
+      }));
+      let buffered = find('[data-mode="buffer"]').getAttribute("aria-pressed") === "true";
+      function write(el, value) {
+        if (el.textContent !== value) el.textContent = value;
       }
-      if (buffered) chunk("#first", "#point1", "1.00 s");
-      chunk("#last", "#point2", "1.00 s");
-      chart.classList.remove("stream");
-      note.textContent = buffered
-        ? "Buffered · Both chunks reach the client together after one second."
-        : direct;
-      controls
-        .querySelectorAll("button")
-        .forEach((b) => b.removeAttribute("aria-disabled"));
-      play.querySelector("span").textContent = "Run trace";
-      running = false;
+      function chunk({row, value, point}, arrived, at) {
+        if (row.classList.contains("arrived") !== arrived) {
+          row.classList.toggle("arrived", arrived);
+          point.style.opacity = arrived ? "1" : ".16";
+        }
+        write(value, arrived ? at : "waiting");
+      }
+      clock.seek(time.valueAsNumber / 1000);
+      clock.subscribe(p => {
+        const elapsed = p === 1 ? 1000 : Math.min(999, Math.round(p * 1000));
+        const text = (Math.floor(elapsed / 10) / 100).toFixed(2) + " s";
+        write(label, text);
+        if (time.valueAsNumber !== elapsed) time.value = elapsed;
+        const status = p === 1 ? "both received" : buffered ? "both waiting" : "first received";
+        const value = elapsed + " milliseconds, " + status;
+        if (time.getAttribute("aria-valuetext") !== value) time.setAttribute("aria-valuetext", value);
+        chunk(chunks[0], !buffered || p === 1, buffered ? "1.00 s" : "0.00 s");
+        chunk(chunks[1], p === 1, "1.00 s");
+        write(name, clock.playing ? "Pause" : p > 0 && p < 1 ? "Resume" : "Run trace");
+        play.classList.toggle("playing", clock.playing);
+      });
+      function replay() {
+        clock.seek(0);
+        clock.play();
+      }
+      time.addEventListener("input", () => clock.seek(time.valueAsNumber / 1000), {signal});
+      play.addEventListener("click", () => {
+        if (clock.playing) clock.pause();
+        else if (clock.paused) clock.resume();
+        else if (clock.progress < 1) clock.play();
+        else replay();
+      }, {signal});
+      for (const mode of modes) {
+        mode.addEventListener("click", () => {
+          buffered = mode.dataset.mode === "buffer";
+          modes.forEach(el => el.setAttribute("aria-pressed", String(mode === el)));
+          first.setAttribute("cx", buffered ? "588.8" : "51.2");
+          first.setAttribute("cy", buffered ? "182" : "200");
+          write(note, buffered
+            ? "Buffered · The proxy holds “first” until both chunks arrive at one second."
+            : note.dataset.stream);
+          // Hold a scrubbed instant for a direct A/B comparison.
+          if (clock.progress === 1) replay();
+          else clock.seek(clock.progress);
+        }, {signal});
+      }
+      find(".controls").hidden = false;
+      find(".scrub").hidden = false;
+      return () => {
+        find(".controls").hidden = true;
+        find(".scrub").hidden = true;
+      };
     }
-    tick();
-  }
-  play.addEventListener("click", run);
-  modes.forEach((button) =>
-    button.addEventListener("click", () => {
-      if (running) return;
-      buffered = button.dataset.mode === "buffer";
-      modes.forEach((mode) =>
-        mode.setAttribute("aria-pressed", String(mode === button)),
-      );
-      run();
-    }),
-  );
-  controls.hidden = false;
+  });
+  window.pounceTraceRegistered = true;
 })();

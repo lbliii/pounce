@@ -484,29 +484,27 @@ body.fura-root[data-fura-presentation] {
     width: 100%;
     display: block;
   }
-  .scan {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 8%;
-    width: 1px;
-    background: var(--spot);
-    opacity: 0;
-    box-shadow: 0 0 9px #bde5bf;
+  .scrub input {
+    display: block;
+    margin: 0 7%;
+    width: 86%;
+    height: 28px;
+    cursor: ew-resize;
+    accent-color: #ff9767;
   }
-  @keyframes stride-scan {
-    from {
-      left: 8%;
-    }
-    to {
-      left: 92%;
-    }
+  .scrub input:focus-visible {
+    outline: 2px solid var(--spot);
+    outline-offset: 2px;
   }
-  .stream .scan {
-    animation: stride-scan 1s linear;
-    opacity: 0.88;
+  .cta.playing svg { display: none; }
+  .cta.playing::before {
+    content: "";
+    height: 12px;
+    width: 4px;
+    border-inline: 4px solid currentColor;
   }
-
+  .controls #play { min-width: 130px; }
+  .counter { font-variant-numeric: tabular-nums; }
   .controls {
     gap: 12px;
     flex-wrap: wrap;
@@ -522,14 +520,6 @@ body.fura-root[data-fura-presentation] {
   .controls .tab button[aria-pressed="true"] {
     background: var(--ink);
     color: var(--paper);
-  }
-  .controls .cta[aria-disabled="true"] {
-    cursor: wait;
-    box-shadow: none;
-    transform: none;
-  }
-  .controls .tab button[aria-disabled="true"] {
-    cursor: wait;
   }
   .output {
     display: grid;
@@ -649,11 +639,6 @@ body.fura-root[data-fura-presentation] {
     }
     & .scope .counter {
       font-size: 11px;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    & .scan {
-      display: none;
     }
   }
 }
