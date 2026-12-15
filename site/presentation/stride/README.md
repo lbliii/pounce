@@ -1,6 +1,6 @@
 # Stride for Pounce
 
-Stride uses the Furatena Docs layout with the Lagoon reader. Keep `skin: lagoon` in `site/docs.yaml` so the current guide and other sections share one desktop sidebar. The motion study keeps its dark background. The guides, search and installation example honor the reader’s appearance setting.
+Stride uses the Docs layout for navigation, search and reading tools. Vanilla provides the base palette. The local pack owns the header and artwork. The motion study keeps its dark background. The guides, search and installation example honor the reader’s appearance setting.
 
 The homepage script replays the one-second pause in the ASGI example. Streaming shows each write as it arrives. Buffered shows both together at the end. These times are simulated. No server starts and no timing data is collected. With scripts disabled, the completed streaming trace and the example remain readable.
 
