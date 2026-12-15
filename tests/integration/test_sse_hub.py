@@ -27,7 +27,10 @@ from tests.conftest import with_lifespan
 def test_cross_thread_feed_survives_stalled_socket(
     monkeypatch: pytest.MonkeyPatch, direct, framer, grouped
 ):
-    hub = SSEHub(framer=framer)
+    # Keep the entire bounded fill sequence so a delayed loop reaches socket
+    # backpressure instead of testing history eviction (covered separately).
+    fill_limit = 512
+    hub = SSEHub(history=2 * fill_limit + 4, framer=framer)
     ready = b": ready\n\n"
     first = b"data: start\n\n"
     during = b"data: during\n\n"
@@ -38,7 +41,8 @@ def test_cross_thread_feed_survives_stalled_socket(
     drain = bridge.drain_with_timeout
 
     async def observe(writer, timeout):
-        draining.set()
+        if writer.get_extra_info("peername") == slow.getsockname():
+            draining.set()
         await drain(writer, timeout)
 
     monkeypatch.setattr(bridge, "drain_with_timeout", observe)
@@ -79,7 +83,7 @@ def test_cross_thread_feed_survives_stalled_socket(
                 await emit(body)
                 if scope["path"] == "/slow":
                     try:
-                        for _ in range(512):
+                        for _ in range(fill_limit):
                             await emit(fill)
                     except RequestTimeoutError:
                         expired.set()
@@ -107,7 +111,7 @@ def test_cross_thread_feed_survives_stalled_socket(
             assert live.read(len(first)) == first
             if direct:
                 # Drive real shared writes until only the unread peer backs up.
-                for _ in range(512):
+                for _ in range(fill_limit):
                     if grouped:
                         hub.publish_many((fill, first))
                         assert live.read(len(fill + first)) == fill + first

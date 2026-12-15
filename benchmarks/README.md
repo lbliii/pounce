@@ -67,7 +67,7 @@ boundaries. Leave tracing off when comparing latency.
 
 ```sh
 SSE_TRACE=1 PYTHON_GIL=0 PYTHONPATH=src python -m benchmarks.compare_multicore \
-    --servers pounce-direct pounce-shared --workers 1 4 --viewers 16 128 512 1024 \
+    --workers 1 4 --viewers 16 128 512 1024 --servers pounce-direct pounce-shared \
     --rounds 1 --steps 8 --sizes 112 --output .benchmarks/sse-wakeups
 ```
 
@@ -106,7 +106,7 @@ these timings with the ordinary sweep or use paused latency to rank servers.
 
 ```sh
 SSE_PHASES=1 PYTHON_GIL=0 PYTHONPATH=src python -m benchmarks.compare_multicore \
-    --servers pounce-chunks pounce-grouped --loops 4 --workers 2 4 --viewers 1024 \
+    --loops 4 --workers 2 4 --viewers 1024 --servers pounce-chunks pounce-grouped \
     --rounds 2 --steps 30 --sizes 112 --bursts 1 4 --hold --output .benchmarks/sse-phases
 ```
 
