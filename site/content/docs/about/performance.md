@@ -1,6 +1,6 @@
 ---
 title: Performance
-description: What makes Pounce fast and how the streaming-first design works
+description: Compare Pounce, Uvicorn, Hypercorn and Granian on forum traffic, memory use and live streams
 draft: false
 weight: 20
 lang: en
@@ -9,6 +9,105 @@ tags: [performance, streaming]
 keywords: [performance, benchmarks, streaming, compression, zstd]
 category: explanation
 ---
+
+## Serving a forum page on Linux
+
+At 1,000 scheduled requests per second on Python 3.14t, Pounce used the
+least memory and had the lowest median p99. **The memory difference was
+the clearest result.** Pounce used 65.3 MiB and Uvicorn used 312.0 MiB.
+Their p99 ranges overlapped slightly at 0.446–0.461 ms for Pounce and
+0.460–0.488 ms for Uvicorn. The simpler hello test reversed the latency
+order, with Uvicorn at 0.708 ms and Pounce at 0.777 ms.
+
+On stock Python, Uvicorn and Hypercorn had lower forum p99 than Pounce.
+Pounce used the least memory. All servers completed every scheduled
+request in the Linux tests without errors.
+
+| Python | Server | p50 (ms) | p99 (ms) | p99.9 (ms) | Peak RSS (MiB) | Drops |
+|---|---|---:|---:|---:|---:|---:|
+| 3.14t | Pounce | 0.368 | 0.448 | 0.517 | 65.3 | 0 |
+| 3.14t | Uvicorn | 0.383 | 0.481 | 0.531 | 312.0 | 0 |
+| 3.14t | Hypercorn | 0.496 | 0.590 | 0.710 | 317.1 | 0 |
+| 3.14 | Pounce | 0.329 | 0.775 | 0.855 | 184.4 | 0 |
+| 3.14 | Uvicorn | 0.279 | 0.731 | 0.819 | 233.9 | 0 |
+| 3.14 | Hypercorn | 0.345 | 0.751 | 0.840 | 240.9 | 0 |
+| 3.14 | Granian | 0.329 | 0.920 | 1.090 | 283.1 | 0 |
+
+The [December 15, 2026 run](https://github.com/lbliii/pounce/actions/runs/49617153484)
+used GitHub-hosted Ubuntu runners, four workers and four persistent HTTP/1.1
+connections. The app builds a small HTML forum page in memory without a
+database. Uvicorn used its base installation. Granian ran on stock Python
+in this suite. Compare rows within the same Python build.
+
+Latency includes time from the scheduled request to the complete response.
+Each percentile is the median of three 120-second trials. At the p99 threshold,
+99 out of 100 responses finished within the time shown. Drops count requests that
+the client could not send across all three trials, out of 360,000 scheduled
+per row. Peak RSS sums memory across the server's processes and can count
+shared pages more than once. The fixed rate measures latency at a chosen load.
+
+## Throughput on a shared Mac
+
+With four workers and 32 connections on Python 3.14t, Pounce sync used the
+least memory and ranked fourth of six configurations by median throughput.
+Both Uvicorn configurations and Granian served more pages per second.
+The wide ranges make this ordering unreliable for capacity planning.
+
+| Configuration | Median requests/s | Trial range | Peak RSS (MiB) |
+|---|---:|---:|---:|
+| Pounce sync | 25,425 | 20,486 to 38,027 | 53.7 |
+| Pounce async | 13,948 | 3,610 to 30,224 | 65.5 |
+| Uvicorn asyncio + h11 | 38,368 | 37,221 to 43,300 | 247.3 |
+| Uvicorn uvloop + httptools | 41,356 | 17,752 to 81,444 | 257.2 |
+| Hypercorn | 3,452 | 3,171 to 22,187 | 251.2 |
+| Granian | 30,467 | 8,807 to 47,508 | 64.3 |
+
+In these [forum trials](https://github.com/lbliii/pounce/blob/main/benchmarks/artifacts/2026-12-15-main/314t-chirp-32.json.gz),
+the client sent the next request as soon as the previous one finished.
+The client and server shared a busy Apple M6 running macOS 27.2.1.
+Each of three trials used a fresh server with a one-second HTTP warmup
+and three seconds of traffic. The Apple and Linux tests used the same
+Pounce source and different load patterns.
+
+At a target of 10,000 forum requests per second, Pounce completed
+9,994 per second on free-threaded Python and 7,485 on stock Python.
+Median p99 was 85.935 ms and 1,007.377 ms respectively. The client
+scheduled 30,000 requests per trial and waited for the backlog to drain.
+On free-threaded Python alone, Pounce's p99 ranged from 3.452 to
+396.648 ms.
+
+## Pages alongside live streams
+
+Pounce sync used 48.2 MiB compared with 52.4 MiB for Pounce async in the
+[free-threaded streaming trials](https://github.com/lbliii/pounce/blob/main/benchmarks/artifacts/2026-12-15-main/314t-mixed.json.gz).
+Async delivered the first event sooner and missed fewer page requests.
+Uvicorn with uvloop and httptools completed the page schedule without
+drops and recorded the lowest page p99.
+
+| Python 3.14t | Page p99 (ms) | First event median (ms) | First event p99 (ms) | Gap p99 (ms) | Page drops | Other errors |
+|---|---:|---:|---:|---:|---:|---:|
+| Pounce sync | 87.514 | 7.997 | 11.483 | 135.230 | 213 | 0 |
+| Pounce async | 5.445 | 1.592 | 3.608 | 103.284 | 11 | 0 |
+| Uvicorn asyncio + h11 | 60.054 | 8.301 | 14.917 | 111.498 | 444 | 0 |
+| Uvicorn uvloop + httptools | 1.489 | 0.739 | 2.179 | 103.100 | 0 | 0 |
+| Hypercorn | 2.570 | 1.440 | 3.390 | 101.760 | 10 | 0 |
+| Granian | 11.172 | 0.995 | 2.128 | 103.300 | 747 | 0 |
+
+The client opened 32 streams together after an HTTP warmup. First-event
+time includes opening the connection and reading the first complete
+server-sent event. Each trial's p99 is the slowest of the 32 starts.
+**All first events arrived before page traffic began.** Each stream
+delivered 31 ordered events with 100 ms sleeps between writes. Gap p99
+covers 960 intervals per trial during the lifetime of the streams.
+
+Four other connections requested 500 pages per second for two seconds
+while the streams were open. Page drops count unsent requests out of
+3,000 scheduled across all trials. A full client queue can reflect delayed
+client scheduling, slow responses or both. Read drop totals alongside
+latency, which only covers requests that received responses.
+
+[All results, trial ranges and raw samples](https://github.com/lbliii/pounce/blob/main/benchmarks/RESULTS.md) ·
+[Method and reproduction steps](https://github.com/lbliii/pounce/blob/main/benchmarks/README.md#benchmark-results)
 
 ## The Fast Path
 
@@ -31,35 +130,18 @@ On free-threaded Python, sync workers handle simple request/response at full thr
 
 ## Streaming-First Design
 
-The dominant response patterns of modern web applications — chunked HTML, server-sent events, AI token delivery — are all streaming. Pounce's response pipeline is designed around this reality:
-
-1. **No buffering** — Response body chunks flow from `send()` directly to the socket
-2. **Per-chunk compression** — Zstd and gzip compressors operate in streaming mode
-3. **Immediate delivery** — Each chunk is written to the wire as soon as it's ready
-
-This means time-to-first-byte (TTFB) is determined by your application, not by server buffering.
+Pounce accepts body chunks as the application produces them. The sync worker
+hands streaming responses to an async pool. Connection setup, worker
+scheduling, backpressure, compression and client buffering can all affect
+when the first complete event reaches the reader.
 
 ## Memory Model
 
-The shared-memory architecture provides a fundamental advantage over fork-based servers:
-
-| Workers | Pounce (threads) | Fork-based (processes) |
-|---------|-------------------|------------------------|
-| 1 | 1x app memory | 1x app memory |
-| 4 | ~1x app memory | ~4x app memory |
-| 8 | ~1x app memory | ~8x app memory |
-
-On Python 3.14t, workers share the same interpreter, application object, and
-frozen server configuration. Pounce keeps request-local mutable state separate
-from shared server-owned objects.
-
-The Chirp-shaped sustained
-[GitHub Actions snapshot](https://github.com/lbliii/pounce/actions/runs/28981909028)
-measured 196.7 MiB aggregate median peak RSS for four Pounce process workers and
-108.0 MiB for four Pounce thread workers, about 45% less in this run. Both modes
-completed the fixed 1,000 req/s schedule with zero errors. Those figures are
-three-sample Ubuntu CI results, not a general memory ratio; application state,
-allocator behavior, and workload shape can change the comparison.
+On Python 3.14t, worker threads share an interpreter, application object
+and frozen server configuration. Request-local state still consumes memory.
+Process workers can share read-only pages after a fork. Application caches,
+allocators and the number of active requests affect both measurements.
+Use the same workload and memory accounting when comparing deployments.
 
 ## Compression
 
@@ -155,14 +237,9 @@ python benchmarks/run_benchmark.py --workload chirp --duration 120 --repeat 3 \
 The weekly/manual/release benchmark workflow runs this shape on Python 3.14
 (Pounce process workers) and Python 3.14t (Pounce thread workers). Published
 GitHub releases receive the schema-validated JSON artifacts as release assets.
-Four persistent connections match the four workers so the free-threaded sync
-lane measures active request handling rather than queued connections waiting
-for a connection-owning worker.
-
-The current sustained run and its full Pounce, uvicorn, Hypercorn, and Granian
-comparison are linked from the repository benchmark notes. It is a fixed-rate
-tail-latency snapshot rather than a maximum-throughput ranking, and the notes
-retain scheduler drops rather than hiding comparisons that miss the target.
+The [benchmark notes](https://github.com/lbliii/pounce/blob/main/benchmarks/README.md#benchmark-results)
+include the commands for the uncapped and mixed tests, the pinned comparison
+dependencies and the command to regenerate the tables.
 
 An artifact file records the command, server command, git SHA, Python/GIL mode,
 OS/hardware, workload, worker count, duration, connections, load tool, samples,

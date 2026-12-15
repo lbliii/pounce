@@ -1,0 +1,9 @@
+# Benchmark environments only. Install Pounce from the checkout with -e .
+uvicorn==0.57.0
+httptools==0.9.0
+uvloop==0.24.0
+hypercorn==0.18.0
+granian==2.8.10
+psutil==7.2.2
+h11==0.16.0
+milo-cli==0.5.1

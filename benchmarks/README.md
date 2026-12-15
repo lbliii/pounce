@@ -2,6 +2,7 @@
 
 Throughput, memory, and streaming stress tests for pounce.
 
+[December 15 comparison tables](RESULTS.md) · [Test conditions](#benchmark-results) ·
 [HTTP startup and partial response writes](../docs/design/streaming-findings.md)
 
 ## Quick Start
@@ -217,7 +218,7 @@ If a doc or release note uses a number without an artifact, phrase it as a local
 snapshot, tuning example, or historical note. Do not promote it to a product
 claim.
 
-Current local snapshot artifacts:
+Earlier local snapshots:
 
 | Artifact | Scope | Caveat |
 |----------|-------|--------|
@@ -226,34 +227,162 @@ Current local snapshot artifacts:
 | `benchmarks/artifacts/2026-07-08/process-cpu-local.json` | Hello workload, pounce-only, 2 process-worker samples with per-process CPU/RSS series | Local macOS/GIL-enabled proof run; validates telemetry capture, not a release performance claim. |
 | `benchmarks/artifacts/2026-07-08/http3-pounce-local.json` | HTTP/3 hello response over 4 persistent QUIC connections, 5 samples, 5s each | Local macOS/Python 3.14t run; protocol snapshot only, with no HTTP/2 comparison or product-level performance claim. |
 
-### Current sustained CI snapshot
+## Benchmark results
 
-[Workflow run 28981909028](https://github.com/lbliii/pounce/actions/runs/28981909028)
-benchmarked commit `fd826630e9ea3843f4c03e74f9243d01427be958` on GitHub-hosted
-Ubuntu runners. Each row is the median of three 120-second Chirp samples with
-four workers, four persistent connections, and a fixed 1,000 req/s schedule.
-Latency includes scheduler delay to avoid coordinated omission. Peak RSS is the
-aggregate across the server parent and worker processes where applicable.
+[Full results and raw samples](RESULTS.md) · [Measured Pounce source](https://github.com/lbliii/pounce/tree/36e0e9288465c2664aa1c124c47f7fb609a2b6d2/src/pounce) · [Linux run](https://github.com/lbliii/pounce/actions/runs/49617153484)
 
-| Python / mode | Server | Completed req/s | p99 | p999 | Peak RSS | Drops/sample |
-|---|---|---:|---:|---:|---:|---:|
-| 3.14 / processes | Pounce | 1,000 | 0.436 ms | 0.721 ms | 196.7 MiB | 0 |
-| 3.14 / processes | uvicorn | 97.5 | 123.753 ms | 124.339 ms | 173.9 MiB | 108,287 |
-| 3.14 / processes | Hypercorn | 1,000 | 0.437 ms | 0.767 ms | 179.7 MiB | 0 |
-| 3.14 / processes | Granian | 1,000 | 0.389 ms | 0.781 ms | 245.5 MiB | 0 |
-| 3.14t / threads | Pounce | 1,000 | 0.443 ms | 0.521 ms | 108.0 MiB | 0 |
-| 3.14t / comparison | uvicorn | 97.5 | 123.308 ms | 124.125 ms | 312.2 MiB | 108,287 |
-| 3.14t / comparison | Hypercorn | 1,000 | 0.588 ms | 0.774 ms | 311.6 MiB | 0 |
+Both suites measured the same Pounce code on December 15, 2026. It includes
+the [HTTP startup and partial write fixes](../docs/design/streaming-findings.md).
+The local runner imports the measured checkout's `src` directory. Its test
+drivers and report generator ship with these results. No experimental
+scheduler or stream handoff is enabled.
 
-This is a fixed-rate latency snapshot, not a maximum-throughput ranking. Uvicorn
-did not sustain the target in this four-persistent-connection scenario: each of
-its three samples completed about 11,700 of 120,000 scheduled requests. The
-remaining requests were rejected by the driver's bounded scheduler queue; they
-were not HTTP status failures or transport exceptions. More connections can
-change that result, so do not generalize it beyond this recorded workload.
-Pounce, Hypercorn, and Granian reported no scheduler, status, or transport
-errors. The workflow page carries the four schema-validated raw JSON artifacts;
-published releases attach equivalent artifacts as permanent release assets.
+Read each table separately. Rates count successful responses per elapsed
+second. Each latency column is the median of three per-trial percentiles.
+Brackets show the lowest and highest trial values. Peak RSS sums the
+resident memory of the server process tree at each sample, then takes the
+peak within a trial. Shared pages can count more than once. A drop means
+the driver's queue was full and the request was never sent. Latency covers
+completed responses, so read it alongside the drop and error totals.
+
+### Sustained traffic on Linux
+
+Four persistent connections sent 1,000 scheduled requests per second to
+four workers for 120 seconds per trial on GitHub-hosted Ubuntu. Each
+configuration had 360,000 scheduled requests per workload. The hello app
+returns a small fixed response. The forum app renders a 248-byte HTML page
+in memory, including routing and escaping. Neither uses a database.
+Latency starts at the intended send time, including client queue delay.
+The tests measure behavior at the specified load. They do not establish
+peak capacity.
+
+The workflow installs base Uvicorn and Hypercorn on both versions of Python
+and Granian on stock Python. The Python builds run in separate jobs.
+The free-threaded forum trials recorded 0.448 ms median p99 for Pounce,
+0.481 ms for Uvicorn and 0.590 ms for Hypercorn. All completed the schedule.
+On hello, Uvicorn led p99 at 0.708 ms, ahead of Hypercorn at 0.758 ms
+and Pounce at 0.777 ms. Pounce used the least memory on both workloads.
+
+On stock Python, Uvicorn led forum p99 at 0.731 ms. Pounce ranked third
+at 0.775 ms and used the least memory at 184.4 MiB. Granian led hello
+p99 at 0.455 ms. No Linux trial recorded drops or errors.
+
+The runners used CPython 3.14.4 with the GIL and 3.14.11 without it.
+The installation logs in the linked run show Uvicorn 0.57.0, Hypercorn
+0.18.0 and Granian 2.8.10. The archived Hypercorn version field contains
+CLI usage text. The updated runner reads installed distribution metadata.
+
+### Short comparisons on macOS
+
+The client and server shared a busy Apple M6 running macOS 27.2.1.
+Both CPython builds were 3.14.8. The short trials varied considerably.
+Use these results to choose what to test on your own hardware. Isolate
+the server and use a separate client machine for capacity planning.
+
+| Profile | Configuration |
+|---|---|
+| `chirp-single` | One worker, 32 persistent connections. Pounce uses the async path. |
+| `chirp-4` | Four workers, four persistent connections. |
+| `chirp-32` | Four workers, 32 persistent connections. |
+| `chirp-10k` | Four workers, 32 connections, 30,000 forum requests scheduled at 10,000/s. |
+| `echo-32` | Four workers, 32 connections, 1 KiB POST echoed in the response. |
+| `mixed` | Four workers, 32 open SSE streams and four connections requesting forum pages at 500/s for two seconds. |
+
+#### Pounce across worker counts
+
+The first three columns of results count successful forum requests per
+second. The two 3.14t rows share the single async worker baseline.
+
+| Pounce mode | 1 worker, 32 clients | 4 workers, 4 clients | 4 workers, 32 clients | 4 workers, 32 clients (req/CPU s) |
+|---|---:|---:|---:|---:|
+| 3.14 auto | 7,644 | 543 | 6,702 | 7,960 |
+| 3.14t auto | 7,113 | 18,025 | 25,425 | 11,041 |
+| 3.14t async | 7,113 | 16,954 | 13,948 | 6,278 |
+
+At 32 connections on free-threaded Python, Pounce sync recorded the lowest
+median peak RSS and ranked fourth of six configurations for throughput.
+The range for accelerated Uvicorn alone was 17,752 to 81,444 requests/s.
+On stock Python Pounce had the lowest median throughput and RSS.
+
+At a target of 10,000 forum requests per second, Pounce completed
+9,994 per second on free-threaded Python and 7,485 on stock Python.
+Median p99 was 85.935 ms and 1,007.377 ms respectively. The client
+scheduled 30,000 requests per trial and waited for the backlog to drain.
+On free-threaded Python alone, Pounce's p99 ranged from 3.452 to
+396.648 ms.
+
+For a 1 KiB POST, Pounce sync served 33,112 requests/s on 3.14t. Accelerated
+Uvicorn ranged from 3,196 to 124,070 requests/s on the same test. The
+variation makes the short trials unsuitable for a general speed ranking.
+
+With 32 live streams on 3.14t, Pounce sync recorded 11.483 ms first-event
+p99 and 213 unsent pages out of 3,000 scheduled. Pounce async recorded
+3.608 ms and 11 unsent pages. Accelerated Uvicorn recorded 2.179 ms and
+zero unsent pages. The initial connection burst preceded page traffic.
+
+#### How the local trials work
+
+Each trial starts a fresh server, checks a response byte for byte and
+warms the HTTP path for one second. Server order rotates between trials.
+Uvicorn runs with asyncio and h11, then as a separate configuration with
+uvloop and httptools. Multi-worker Pounce defaults to sync threads on
+3.14t and async processes on stock Python. The 3.14t comparisons also
+include explicitly selected async threads.
+
+For uncapped traffic, oha 1.17.0 uses two client threads for three seconds
+and drains pending requests. The 10,000/s test uses latency correction
+and waits for all 30,000 attempts. Throughput includes drain time. The
+runner checks aggregate response sizes and status counts. CPU efficiency
+divides successes by the change in user and system CPU time across the
+server process tree. Worker turnover invalidates a trial.
+
+The mixed profile uses a Python client. It opens 32 connections together
+and reads 31 ordered server-sent events per connection. The app sleeps
+100 ms between writes. The first event must arrive on every stream before
+page traffic starts, and each stream must span the entire page test.
+The client verifies every frame and page body. First-event time includes
+TCP setup and reading the complete first event. The nearest-rank p99 is
+the slowest of 32 starts. Gap p99 covers 960 intervals per trial.
+The page driver can queue eight requests. Scheduling delays on the client
+and slow responses can both cause drops.
+
+Seven attempts ended when Uvicorn exceeded the five-second shutdown
+timeout. On 3.14t this happened twice with h11 on `chirp-32` and twice
+with uvloop and httptools on `chirp-10k`. On stock Python it happened
+once per Uvicorn configuration on `mixed` and once with uvloop and
+httptools on `echo-32`. Each affected profile restarted for every server.
+The tables include the first complete rotation of three trials per
+configuration, including all drops and slow trials.
+
+### Reproduce the comparisons
+
+Run from the repository root with oha 1.17.0 on PATH. Install the
+[benchmark dependencies](comparison-requirements.txt) separately for each
+interpreter. Use the measured revision's server code and check
+`sys._is_gil_enabled()` before comparing runs.
+
+```bash
+for runtime in 3.14+gil 3.14t; do
+  uv venv --python "$runtime" ".venv-$runtime"
+  python=".venv-$runtime/bin/python"
+  uv pip install --python "$python" -e . -r benchmarks/comparison-requirements.txt
+  "$python" -m benchmarks.comparison --duration 3 --repeat 3 --output benchmarks/artifacts/local
+done
+"$python" -m benchmarks.report benchmarks/artifacts/local/*.json.gz
+```
+
+Use `--cases chirp-32 mixed` for a subset. A nonzero exit with all artifacts
+present flags recorded errors or drops. Include those results. A missing
+artifact means the profile did not finish. Run that whole profile again.
+For the sustained comparisons, use the defaults in the
+[Linux workflow](../.github/workflows/benchmarks.yml).
+
+Rebuild the published tables from the archived samples in an installed
+Pounce environment.
+
+```bash
+python -m benchmarks.report benchmarks/artifacts/2026-12-15-main/*.json.gz > benchmarks/RESULTS.md
+```
 
 ## Scheduled and Release Evidence
 

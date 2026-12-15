@@ -30,6 +30,7 @@ Prerequisites:
 
 import argparse
 import contextlib
+import gzip
 import json
 import math
 import platform
@@ -41,6 +42,7 @@ import sys
 import threading
 import time
 from dataclasses import asdict, dataclass, field
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
@@ -991,21 +993,11 @@ def _python_gil_mode() -> str:
 
 
 def _server_version(module: str) -> str:
-    """Return best-effort comparison server version metadata."""
+    """Read the installed distribution. Hypercorn's CLI prints usage for --version."""
     try:
-        result = subprocess.run(
-            [sys.executable, "-m", module, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-    except _COMMAND_ERRORS:
+        return f"{module} {version(module)}"
+    except PackageNotFoundError:
         return "unknown"
-    output = (result.stdout or result.stderr).strip().splitlines()
-    if output:
-        return output[0]
-    return "unknown"
 
 
 def _artifact_samples(results: list[dict]) -> list[dict]:
@@ -1610,7 +1602,9 @@ def print_comparison_report(report: ComparisonReport) -> None:
 
 def load_artifact(path: Path) -> dict:
     """Load a benchmark artifact JSON file."""
-    data = json.loads(path.read_text())
+    data = json.loads(
+        gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_bytes()
+    )
     if not isinstance(data, dict):
         msg = f"artifact {path} is not a JSON object"
         raise ValueError(msg)
