@@ -514,6 +514,10 @@ def _get_store() -> Store:
             server_reducer,
             initial_state=None,
             middleware=(_render_middleware,),
+            # Dispatch is synchronous and this store runs no background
+            # effects. Skip Milo's Kida-based executor sizing on headless
+            # servers. The pretty renderer still loads Kida on first use.
+            max_workers=1,
         )
         return _store
 

@@ -1,5 +1,7 @@
 """Tests for package re-exports — verify all __init__.py wiring is correct."""
 
+import subprocess
+import sys
 from dataclasses import fields
 
 
@@ -51,6 +53,47 @@ class TestTopLevelExports:
 
 class TestProtocolsExports:
     """pounce.protocols.* exports are importable."""
+
+    def test_headless_http_loads_optional_stacks_only_on_demand(self):
+        # Run in a fresh interpreter, independent of other tests' imports.
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """
+import sys
+import pounce._cli
+import pounce.server
+from pounce import ServerConfig, protocols
+from pounce._state import READY, Phase, dispatch, get_state
+from pounce.logging import configure_logging
+
+configure_logging(ServerConfig(log_format="json"))
+dispatch(READY, host="127.0.0.1", port=8000)
+assert get_state().phase == Phase.READY
+assert set(protocols.__all__) <= set(dir(protocols))
+assert not hasattr(protocols, "H2Unknown")
+for module in ("kida", "pounce.protocols.h2", "h2", "hpack", "pounce.protocols.ws", "wsproto"):
+    assert module not in sys.modules, module
+
+from pounce.protocols import H2Connection
+assert "pounce.protocols.ws" not in sys.modules
+from pounce.protocols import WSProtocol
+from pounce.protocols import h2, ws
+assert H2Connection is h2.H2Connection
+assert WSProtocol is ws.WSProtocol
+for name in protocols.__all__:
+    if name.startswith("H2"):
+        assert getattr(protocols, name) is getattr(h2, name)
+
+from pounce._output import _render
+assert "Ready" in _render("ready.kida")
+assert "kida" in sys.modules
+""",
+            ],
+            check=True,
+            timeout=15,
+        )
 
     def test_protocol_handler(self):
         from pounce.protocols import ProtocolHandler

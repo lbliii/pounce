@@ -454,6 +454,43 @@ class TestSyncWorkerErrorPaths:
         # First timeout set in _handle_connection_impl is header_timeout
         assert 10.0 in timeouts_seen
 
+    @pytest.mark.parametrize("partial_in", ["header", "body"])
+    def test_failed_suffix_closes_without_replaying_response(self, partial_in: str) -> None:
+        class BrokenSuffix(PartialSendmsgSocket):
+            def sendall(self, data: bytes | bytearray) -> None:
+                if self.sendall_calls == 0:
+                    self.sendall_calls += 1
+                    raise ConnectionResetError
+                super().sendall(data)
+
+        conn = BrokenSuffix(_build_http_request(), partial_in=partial_in)
+        with asyncio.Runner() as runner:
+            _make_worker()._handle_connection(conn, ("127.0.0.1", 54321), runner)
+        assert conn.closed
+        assert conn.sendall_calls == 1
+        assert bytes(conn.sent_data).count(b"HTTP/1.") == 1
+
+    def test_failed_sendall_is_not_retried(self) -> None:
+        class BrokenWrite(MockSocketNoSendmsg):
+            def sendall(self, data: bytes | bytearray) -> None:
+                if not self.sent_data:
+                    self.sent_data.extend(data[:7])
+                    raise ConnectionResetError
+                super().sendall(data)
+
+        conn = BrokenWrite(_build_http_request())
+        with asyncio.Runner() as runner:
+            _make_worker()._handle_connection(conn, ("127.0.0.1", 54321), runner)
+        assert conn.closed
+        assert bytes(conn.sent_data) == b"HTTP/1."
+
+    def test_sendmsg_timeout_never_retries_on_sendall(self) -> None:
+        conn = MockSocket(_build_http_request(), sendmsg_error=TimeoutError)
+        with asyncio.Runner() as runner:
+            _make_worker()._handle_connection(conn, ("127.0.0.1", 54321), runner)
+        assert conn.closed
+        assert not conn.sent_data
+
     def test_sendmsg_fallback_to_sendall(self) -> None:
         """When sendmsg raises OSError, falls back to sendall."""
         request_bytes = _build_http_request()

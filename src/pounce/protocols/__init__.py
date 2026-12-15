@@ -13,6 +13,8 @@ Modules:
 
 """
 
+from typing import TYPE_CHECKING, Any
+
 from pounce.protocols._base import (
     BodyReceived,
     ConnectionClosed,
@@ -25,16 +27,36 @@ from pounce.protocols._base import (
     WebSocketDisconnected,
 )
 from pounce.protocols.h1 import H1Protocol
-from pounce.protocols.h2 import (
-    H2BodyReceived,
-    H2Connection,
-    H2GoAway,
-    H2RequestReceived,
-    H2StreamReset,
-    H2WebSocketRequest,
-    H2WindowUpdated,
-)
-from pounce.protocols.ws import WSProtocol
+
+if TYPE_CHECKING:
+    from pounce.protocols.h2 import (
+        H2BodyReceived,
+        H2Connection,
+        H2GoAway,
+        H2RequestReceived,
+        H2StreamReset,
+        H2WebSocketRequest,
+        H2WindowUpdated,
+    )
+    from pounce.protocols.ws import WSProtocol
+
+
+def __getattr__(name: str) -> Any:
+    """Leave the optional protocol stacks unloaded on HTTP/1.1-only servers."""
+    if name == "WSProtocol":
+        from pounce.protocols.ws import WSProtocol
+
+        return WSProtocol
+    if name.startswith("H2") and name in __all__:
+        from pounce.protocols import h2
+
+        return getattr(h2, name)
+    raise AttributeError(f"The protocol module {__name__!r} has no attribute {name!r}.")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
+
 
 __all__ = [
     "BodyReceived",
