@@ -1,0 +1,53 @@
+---
+title: "Where did the pause go?"
+description: "Your app writes two lines a second apart. If the client gets both at once, compare the direct connection with the route through your proxy."
+layout: page
+type: doc
+weight: 10
+---
+
+## Send two lines
+
+The [homepage simulator](/) illustrates the timing. To see it on a real connection, install `bengal-pounce` on Python 3.14 or later. Save this as `example.py`.
+
+```python
+import asyncio
+
+async def app(scope, receive, send):
+    if scope["type"] == "lifespan":
+        while True:
+            event = await receive()
+            if event["type"] == "lifespan.startup":
+                await send({"type": "lifespan.startup.complete"})
+            elif event["type"] == "lifespan.shutdown":
+                await send({"type": "lifespan.shutdown.complete"})
+                return
+    if scope["type"] != "http":
+        return
+    await send({"type": "http.response.start", "status": 200, "headers": []})
+    await send({"type": "http.response.body", "body": b"first\n", "more_body": True})
+    await asyncio.sleep(1)
+    await send({"type": "http.response.body", "body": b"last\n"})
+```
+
+## Watch the client
+
+Start the example in one terminal.
+
+```bash
+pounce serve --app example:app --port 8000 --worker-mode async
+```
+
+Turn off curl’s output buffering in another terminal.
+
+```bash
+curl -N http://127.0.0.1:8000/
+```
+
+Expect `first`, a pause, then `last`. The pause comes from the example application. It says nothing about server throughput.
+
+## Compare the public route
+
+Repeat the request through your staging proxy. If only the proxied request arrives as a pair, inspect response buffering and compression there. If both runs arrive together, check when the app sends each body message and whether the client waits for the whole body.
+
+[Follow an ASGI request](/product/server/) · [Check what happens during shutdown](/product/lifecycle/)

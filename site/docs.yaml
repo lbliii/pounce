@@ -7,8 +7,7 @@ brand: true
 site:
   name: Pounce
   tagline: Python ASGI server
-  description: Run the app locally, watch the first chunk arrive and check what happens
-    to open requests during shutdown.
+  description: "Run a Python ASGI app, stream responses, choose a worker model and manage open connections during deployment."
   mark: P
   home:
     cta_primary:
@@ -19,34 +18,56 @@ site:
       href: /docs/deployment/
   navigation:
     documentation:
-      menu_label: Documentation
-      dropdown_href: /docs/
+      menu_label: Product
+      dropdown_href: /product/
       overview:
-        href: /docs/
-        kicker: Explore
-        title: Pounce
-        blurb: Run the app locally, watch the first chunk arrive and check what happens
-          to open requests during shutdown.
+        href: /product/
+        kicker: Product
+        title: Explore Pounce
+        blurb: Follow a request from the socket to shutdown.
       links:
-      - href: /docs/get-started/
-        label: Run an app
-        blurb: Python ASGI server
+      - href: /product/server/
+        label: ASGI and protocols
+        blurb: Connect an existing Python app to HTTP or WebSocket clients.
         icon: book-open
-      - href: /docs/deployment/
-        label: Plan a deployment
-        blurb: Pounce documentation
-        icon: code
+      - href: /product/workers/
+        label: Worker models
+        blurb: Decide where application code runs and which state it shares.
+        icon: book-open
+      - href: /product/lifecycle/
+        label: Startup and shutdown
+        blurb: Decide when to accept traffic and how to finish open requests.
+        icon: book-open
     develop:
-      menu_label: Tools
-      dropdown_href: /develop/
+      menu_label: Use cases
+      dropdown_href: /use-cases/
       overview:
-        href: /develop/
-        kicker: Pounce
-        title: Documentation tools
-        blurb: Explore the catalog and machine-readable reference.
+        href: /use-cases/
+        kicker: Use cases
+        title: See Pounce in use
+        blurb: Test a stream, move a service or embed a local server.
       links:
-      - href: /develop/
-        label: Catalog and exports
-        blurb: Find Markdown, search and agent resources.
-        icon: code
+      - href: /use-cases/streaming/
+        label: Streaming responses
+        blurb: Find out where a report starts buffering.
+        icon: book-open
+      - href: /use-cases/migration/
+        label: Moving from Uvicorn
+        blurb: Run the same ASGI app side by side before sending traffic.
+        icon: book-open
+      - href: /use-cases/desktop/
+        label: Embedded servers
+        blurb: Open a local interface only after the listener is ready.
+        icon: book-open
 mounts: mounts.yaml
+
+# Explicit slugs keep the product layout in frozen catalogs.
+overrides:
+  product: views/story.html
+  product/server: views/story.html
+  product/workers: views/story.html
+  product/lifecycle: views/story.html
+  use-cases: views/story.html
+  use-cases/streaming: views/story.html
+  use-cases/migration: views/story.html
+  use-cases/desktop: views/story.html

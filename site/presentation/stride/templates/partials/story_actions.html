@@ -1,0 +1,22 @@
+{% if node.url == "/product/server/" %}
+  <a class="story-action" href="#example">Trace a request ↓</a>
+  <a href="/docs/protocols/">Read the guide →</a>
+{% elif node.url == "/product/workers/" %}
+  <a class="story-action" href="#example">Compare workers ↓</a>
+  <a href="/docs/deployment/workers/">Read the guide →</a>
+{% elif node.url == "/product/lifecycle/" %}
+  <a class="story-action" href="#example">Walk through a deploy ↓</a>
+  <a href="/docs/deployment/lifecycle/">Read the guide →</a>
+{% elif node.url == "/use-cases/streaming/" %}
+  <a class="story-action" href="#example">Run the experiment ↓</a>
+  <a href="/docs/deployment/compression/">Read the guide →</a>
+{% elif node.url == "/use-cases/migration/" %}
+  <a class="story-action" href="#example">Compare two servers ↓</a>
+  <a href="/docs/tutorials/migrate-from-uvicorn/">Read the guide →</a>
+{% elif node.url == "/use-cases/desktop/" %}
+  <a class="story-action" href="#example">Embed a server ↓</a>
+  <a href="/docs/deployment/embedded/">Read the guide →</a>
+{% else %}
+  <a class="story-action" href="#example">Explore {{ section.menu_label | lower }} ↓</a>
+  <a href="/docs/get-started/">Get started →</a>
+{% end %}

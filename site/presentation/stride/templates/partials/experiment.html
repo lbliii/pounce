@@ -1,0 +1,25 @@
+<section class="experiment">
+  <div class="spread">
+    <div>
+      <span class="stamp">Worker selection</span>
+      <h2>Where will it run?</h2>
+      <p>Choose a runtime to see how Pounce places four workers in automatic mode. A single worker takes the direct async path on either runtime.</p>
+      <a class="more" href="/product/workers/">Explore worker models →</a>
+    </div>
+    <fieldset>
+      <legend>Python runtime</legend>
+      <label><input type="radio" name="runtime" value="first" checked> GIL enabled</label>
+      <label><input type="radio" name="runtime" value="second"> GIL disabled</label>
+      <div class="sample first">
+        <strong>Four processes</strong>
+        <div class="workers" aria-hidden="true"><i>01</i><i>02</i><i>03</i><i>04</i></div>
+        <p>Each async worker has its own memory. Create database connections after the fork.</p>
+      </div>
+      <div class="sample second">
+        <strong>Four threads in one process</strong>
+        <div class="workers" aria-hidden="true"><i>01</i><i>02</i><i>03</i><i>04</i></div>
+        <p>On Python 3.14t with the GIL off, sync workers share memory. Review changes to shared state.</p>
+      </div>
+    </fieldset>
+  </div>
+</section>
