@@ -59,10 +59,23 @@ with sync_playwright() as pw:
     for width, preference in [(1280, "no-preference"), (375, "reduce")]:
         tab = browser.new_page(viewport={"width": width, "height": 900}, reduced_motion=preference)
         errors: list[Error] = []
-        tab.on("pageerror", errors.append)
+        tab.on("pageerror", lambda error, bucket=errors: bucket.append(error))
         tab.route("**/*", asset)
         tab.goto("https://localhost" + PREFIX)
         exercise(tab)
+        if preference == "reduce":
+            frames = tab.evaluate("""() => {
+                const clock = PlumeMotion.getTimeline(document.querySelector('[data-plume-timeline]'));
+                const frames = [];
+                const unsubscribe = clock.subscribe(p => frames.push(p));
+                clock.seek(1);
+                frames.length = 0;
+                document.querySelector('#play').click();
+                unsubscribe();
+                return frames;
+            }""")
+            if frames != [1]:
+                raise ValueError("Reduced-motion replay must announce only the final state.")
         if tab.evaluate("document.documentElement.scrollWidth > innerWidth + 1"):
             raise ValueError(f"Horizontal overflow at {width}px")
         if errors:
