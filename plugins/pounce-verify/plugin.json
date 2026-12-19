@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "pounce-verify",
+  "version": "0.1.0",
+  "description": "Verify Pounce on free-threaded Python, with an optional local ASGI smoke test.",
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/hooks.json",
+      "interface": {
+        "displayName": "Pounce Verify",
+        "shortDescription": "Check Pounce's free-threaded runtime",
+        "developerName": "Pounce",
+        "category": "Developer Tools"
+      }
+    }
+  }
+}

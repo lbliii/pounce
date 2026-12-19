@@ -247,6 +247,12 @@ See [Contributing](CONTRIBUTING.md) for setup and testing recipes.
 Pounce is in **beta**. Check the [reference](https://lbliii.github.io/pounce/docs/reference/)
 before upgrading.
 
+## Agent verification
+
+[Pounce Verify](plugins/pounce-verify/) gives Claude Code and Codex an opt-in
+free-threaded import check and an optional loopback ASGI smoke test. It never
+imports your application or changes the server's runtime dependencies.
+
 ## License
 
 MIT

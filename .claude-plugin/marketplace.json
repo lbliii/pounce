@@ -1,0 +1,13 @@
+{
+  "name": "pounce",
+  "owner": {
+    "name": "Pounce"
+  },
+  "plugins": [
+    {
+      "name": "pounce-verify",
+      "source": "./plugins/pounce-verify"
+    }
+  ],
+  "description": "Coding-agent workflows for Pounce projects."
+}
