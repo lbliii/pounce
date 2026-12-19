@@ -1,0 +1,10 @@
+{
+  "name": "pounce-verify",
+  "version": "0.1.0",
+  "description": "Verify Pounce on free-threaded Python, with an optional local ASGI smoke test.",
+  "repository": "https://github.com/lbliii/pounce",
+  "license": "MIT",
+  "author": {
+    "name": "Pounce"
+  }
+}

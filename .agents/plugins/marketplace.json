@@ -1,0 +1,11 @@
+{
+  "name": "pounce",
+  "plugins": [
+    {
+      "name": "pounce-verify",
+      "source": {"source": "local", "path": "./plugins/pounce-verify"},
+      "policy": {"installation": "AVAILABLE"},
+      "category": "Developer Tools"
+    }
+  ]
+}
