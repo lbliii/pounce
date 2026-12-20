@@ -4,38 +4,55 @@
 [![Python 3.14+](https://img.shields.io/badge/python-3.14+-blue.svg)](https://pypi.org/project/bengal-pounce/)
 [![Status: Beta](https://img.shields.io/badge/status-beta-yellow.svg)](https://pypi.org/project/bengal-pounce/)
 
-**Run multiple ASGI workers in one Python process.**
-
-Pounce is a pure Python ASGI server for Python 3.14+. With `--workers 4` on
-free-threaded Python, four threads can share one copy of your application.
-With the GIL enabled, Pounce starts four separate worker processes.
-
-[Chirp uses Pounce](https://github.com/lbliii/chirp/blob/main/src/chirp/server/dev.py)
-when you run an app locally. You can also point Pounce at an existing
-FastAPI, Starlette or Django ASGI app.
-
-In a [Linux forum benchmark](#performance) at 1,000 requests per second on
-Python 3.14t, peak memory use across four workers was **65.3 MiB** for
-Pounce and **312.0 MiB** for base Uvicorn. On standard Python, Uvicorn and
-Hypercorn had lower p99 latency for the same workload.
-
-[Documentation](https://lbliii.github.io/pounce/) · [Migrate from Uvicorn](https://lbliii.github.io/pounce/docs/tutorials/migrate-from-uvicorn/) · [Architecture](docs/architecture-guide.md)
+Pounce serves Python ASGI apps on Python 3.14+. If you use FastAPI,
+Starlette or Django, you can keep your routes and change the server command.
 
 ## Run your app
 
-If you already run `uvicorn myapp:app`, keep the same import path. Run these
-commands from the directory containing `myapp.py`.
+In your project’s virtual environment, use the import path you’d give
+Uvicorn. For `myapp.py` with an ASGI callable named `app`, run the following
+from the directory containing the file.
 
 ```bash
 python -m pip install bengal-pounce
-pounce serve --app myapp:app --port 8000
+pounce serve --app myapp:app
 ```
 
-Open [localhost:8000](http://127.0.0.1:8000/). Add `--reload` while developing.
-For an application factory, use `pounce serve --app 'myapp:create_app()'`.
-If you don’t have an app handy, [try the streaming example](#watch-a-response-arrive).
+In a second terminal, request a route your app serves.
+
+```bash
+curl -i http://127.0.0.1:8000/
+```
+
+Look for your usual status and body. If `/` returns 404, try a known route.
+Press Ctrl+C in the server terminal to stop. Add `--reload` for development.
+For a factory, use `pounce serve --app 'myapp:create_app()'`.
+
+### No app yet?
+
+Save this as `myapp.py` in an empty directory, then run the commands above.
+You’ll see `HTTP/1.1 200` and `Hello from Pounce!`.
+
+```python
+async def app(scope, receive, send):
+    if scope["type"] != "http":
+        return
+
+    headers = [(b"content-type", b"text/plain")]
+    await send({"type": "http.response.start", "status": 200, "headers": headers})
+    await send({"type": "http.response.body", "body": b"Hello from Pounce!\n"})
+```
+
+[Set up Python](https://lbliii.github.io/pounce/docs/get-started/installation/) ·
+[More examples](examples/) ·
+[Migrate from Uvicorn](https://lbliii.github.io/pounce/docs/tutorials/migrate-from-uvicorn/) ·
+[Documentation](https://lbliii.github.io/pounce/docs/)
 
 ## When to choose Pounce
+
+Pounce is written in Python. [Chirp uses it](https://github.com/lbliii/chirp/blob/main/src/chirp/server/dev.py)
+for local development. For larger deployments, free-threaded Python lets
+several workers share one copy of your app.
 
 | If you need to… | Start here |
 | --- | --- |
@@ -49,6 +66,8 @@ or Granian alongside Pounce. If you need Trio or cleartext HTTP/2, consider
 Hypercorn. [Compare the worker models](https://lbliii.github.io/pounce/docs/about/comparison/).
 
 ## Choose a worker model
+
+[Architecture](docs/architecture-guide.md) · [Worker guide](https://lbliii.github.io/pounce/docs/deployment/workers/)
 
 ```bash
 pounce serve --app myapp:app --workers 4
@@ -79,9 +98,13 @@ Access defaults to loopback.
 ## Performance
 
 The [December 15, 2026 Linux run](https://github.com/lbliii/pounce/actions/runs/49617153484)
-measured a forum page at a fixed 1,000 requests per second. The table shows
+measured an in-memory forum page at a fixed 1,000 requests per second.
+The [Pounce source](https://github.com/lbliii/pounce/tree/36e0e9288465c2664aa1c124c47f7fb609a2b6d2)
+reported 0.11.0. The runs used Python 3.14.11t and 3.14.4, base Uvicorn
+0.57.0 and, on stock Python, Granian 2.8.10. The Linux artifacts omit
+Hypercorn’s version. Compare servers within a Python build. The table shows
 tail latency and peak resident memory (RSS) at that load. A p99 of 0.448 ms
-means 99 in 100 requests completed in about 0.448 ms or less.
+means 99 in 100 requests completed in about 0.448 ms or less. This test did not measure maximum throughput.
 
 | Python | Server | p99 | p99.9 | Peak RSS | Drops |
 |---|---|---:|---:|---:|---:|
@@ -102,9 +125,9 @@ On Python 3.14t, Pounce had the lowest median p99 for the forum page.
 Uvicorn led on p99 for a simpler hello response on the same Python build.
 All servers completed the Linux trials without drops or errors.
 
-In a separate uncapped test on a busy Mac, Pounce on Python 3.14t served
+In a separate uncapped test on a busy Mac, Pounce on Python 3.14.8t served
 **25,425 forum requests/s** at **53.7 MiB** with four workers and 32
-connections. It used the least memory. Both Uvicorn configurations and
+connections. It used the least memory in that test. Both Uvicorn configurations and
 Granian served more pages per second. Pounce ranged from 20,486 to 38,027
 requests/s over three short trials.
 
@@ -153,7 +176,7 @@ so the connection can carry the rest of the response. Try the same request
 through your reverse proxy. If both lines appear together there, check the
 proxy’s buffering settings.
 
-[Compare streaming and buffering](https://lbliii.github.io/pounce/) · [Check shutdown behavior](https://lbliii.github.io/pounce/docs/deployment/lifecycle/)
+[Compare streaming and buffering](https://lbliii.github.io/pounce/#streaming) · [Check shutdown behavior](https://lbliii.github.io/pounce/docs/deployment/lifecycle/)
 
 ## Protocols and installation
 
@@ -183,7 +206,7 @@ on the command line.
 import pounce
 
 if __name__ == "__main__":
-    pounce.run("myapp:app", host="127.0.0.1", port=8000, workers=4)
+    pounce.run("myapp:app", host="127.0.0.1", port=8000)
 ```
 
 For a desktop app or tool, use the [embedded server](site/content/docs/deployment/embedded.md).

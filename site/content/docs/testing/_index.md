@@ -10,34 +10,47 @@ keywords: [testing, pytest, testserver, integration]
 category: guide
 ---
 
-Pounce ships a testing helper that starts a real server in a background thread.
-Use it when your test needs socket-level behavior instead of direct ASGI calls.
+Use `TestServer` to send a request through the listener and worker.
+Save this as `test_myapp.py` next to the [quickstart app](/docs/get-started/quickstart/).
+The test starts its own server on an available port and stops it on exit.
 
 ## Context Manager
 
 ```python
+from urllib.request import urlopen
+
+from myapp import app
 from pounce.testing import TestServer
-
-
-async def app(scope, receive, send):
-    await send({"type": "http.response.start", "status": 200, "headers": []})
-    await send({"type": "http.response.body", "body": b"ok"})
 
 
 def test_app():
     with TestServer(app) as server:
-        assert server.url.startswith("http://")
+        with urlopen(server.url, timeout=5) as response:
+            assert response.status == 200
+            assert response.read() == b"Hello from Pounce!\n"
+```
+
+Run this against the original greeting. If you edited the text, update the
+expected body too.
+
+```bash
+python -m pip install pytest
+python -m pytest test_myapp.py
 ```
 
 ## Pytest Fixture
 
 Installing `bengal-pounce` registers the `pounce_server` pytest fixture through
-the package entry point.
+the package entry point. The fixture starts the server and stops it when
+the test finishes. Use the returned server directly.
 
 ```python
+from myapp import app
+
+
 def test_with_fixture(pounce_server):
-    with pounce_server(app) as server:
-        assert server.is_running
+    server = pounce_server(app)
+    assert server.is_running
 ```
 
 The helper uses Pounce's normal listener, worker, lifespan, and shutdown paths,

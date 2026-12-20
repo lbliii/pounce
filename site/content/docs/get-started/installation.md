@@ -1,8 +1,8 @@
 ---
 title: Installation
-description: Install Pounce and optional protocol extras
+description: Set up Python, install Pounce with pip or uv and add optional protocols.
 draft: false
-weight: 10
+weight: 20
 lang: en
 type: doc
 tags: [installation, setup]
@@ -12,57 +12,36 @@ category: onboarding
 
 ## Prerequisites
 
-- **Python 3.14+** (free-threading build recommended for thread-based workers)
+Check `python --version`. Use Python 3.14 or later. Both standard and
+free-threaded builds work. If your project already has a virtual environment,
+activate it and [install Pounce](#install).
 
-:::{note}
-Pounce works on both GIL and free-threading builds. On GIL builds, multi-worker mode uses processes instead of threads — same API, same config.
-:::
+For a new project on macOS or Linux, run these commands in an empty directory.
+
+```bash
+python3.14 -m venv .venv
+source .venv/bin/activate
+```
+
+On Windows with PowerShell, use `py -3.14 -m venv .venv` and
+`.\.venv\Scripts\Activate.ps1`.
 
 ## Install
 
-:::{tab-set}
-:::{tab-item} uv
-
 ```bash
-uv add bengal-pounce
+python -m pip install bengal-pounce
 ```
 
-:::{/tab-item}
+In a uv project, use `uv add bengal-pounce` instead. Prefix the commands
+in this guide with `uv run`, as in `uv run pounce --help`.
 
-:::{tab-item} pip
-
-```bash
-pip install bengal-pounce
-```
-
-:::{/tab-item}
-
-:::{tab-item} From Source
+To work on Pounce itself, clone the development branch. It can include
+changes that haven’t reached PyPI.
 
 ```bash
 git clone https://github.com/lbliii/pounce.git
 cd pounce
 uv sync --group dev
-```
-
-:::{/tab-item}
-:::{/tab-set}
-
-## Optional Extras
-
-Pounce ships with two required runtime dependencies: `h11` (HTTP/1.1 parsing) and `milo-cli` (the CLI). The request hot path depends only on `h11`. Additional protocols are optional extras:
-
-| Extra | Provides | Install |
-|-------|----------|---------|
-| `h2` | HTTP/2 support (stream multiplexing, priority signals) | `pip install bengal-pounce[h2]` |
-| `ws` | WebSocket support (HTTP/1 WebSocket; WS-over-H2 also requires `h2`) | `pip install bengal-pounce[ws]` |
-| `tls` | TLS termination via truststore | `pip install bengal-pounce[tls]` |
-| `h3` | HTTP/3 support (QUIC/UDP via bengal-zoomies) | `pip install bengal-pounce[h3]` |
-| `full` | All protocol extras (h2 + ws + tls + h3) | `pip install bengal-pounce[full]` |
-
-```bash
-# Install with all protocol support
-uv add "bengal-pounce[full]"
 ```
 
 ## Verify
@@ -71,11 +50,26 @@ uv add "bengal-pounce[full]"
 pounce --help
 ```
 
-You should see the CLI help output with available options. If you see a `pounce: command not found` error, ensure your Python scripts directory is on your `PATH`.
+Look for `serve` in the command list. If the shell cannot find `pounce`,
+check `python -m pip show bengal-pounce` in the same environment or
+[check your PATH](/docs/troubleshooting/).
+
+## Optional Extras
+
+The base package serves HTTP/1.1 and depends directly on `h11` and `milo-cli`.
+For other protocols, quote the brackets so your shell passes them to pip.
+
+| Needed for | Install |
+| --- | --- |
+| [HTTP/2](/docs/protocols/http2/) | `python -m pip install 'bengal-pounce[h2]'` |
+| [WebSocket](/docs/protocols/websocket/) | `python -m pip install 'bengal-pounce[ws]'` |
+| [TLS with truststore](/docs/configuration/tls/) | `python -m pip install 'bengal-pounce[tls]'` |
+| [HTTP/3 over QUIC](/docs/protocols/http3/) with TLS | `python -m pip install 'bengal-pounce[h3]'` |
+| All four extras | `python -m pip install 'bengal-pounce[full]'` |
+
+WebSocket over HTTP/2 needs both `h2` and `ws`. For all extras in a uv
+project, run `uv add "bengal-pounce[full]"`.
 
 ## Next Steps
 
-:::{related}
-:limit: 3
-:section_title: Next Steps
-:::
+[Serve your app](/docs/get-started/) or [try a single file](/docs/get-started/quickstart/).

@@ -7,6 +7,7 @@ work".  If an example breaks after an API change, this catches it.
 
 """
 
+import runpy
 import subprocess
 import tomllib
 from pathlib import Path
@@ -28,6 +29,25 @@ _GET_SSE = (
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("source", ["README.md", "site/content/docs/get-started/quickstart.md"])
+@pytest.mark.timeout(10)
+def test_first_app_from_docs(source: str, tmp_path: Path) -> None:
+    """The first Python block must serve the greeting over a real connection."""
+    import httpx
+
+    from pounce.testing import TestServer
+
+    guide = (Path(__file__).resolve().parents[2] / source).read_text(encoding="utf-8")
+    snippet = guide.split("```python\n", 1)[1].split("\n```", 1)[0]
+    module = tmp_path / "myapp.py"
+    module.write_text(snippet, encoding="utf-8")
+    with TestServer(runpy.run_path(str(module))["app"]) as server:
+        response = httpx.get(server.url, trust_env=False)
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "text/plain"
+        assert response.content == b"Hello from Pounce!\n"
 
 
 @pytest.mark.timeout(10)

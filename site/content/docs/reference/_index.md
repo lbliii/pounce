@@ -1,6 +1,6 @@
 ---
 title: Reference
-description: Complete API reference, error codes, and configuration fields
+description: Find a command, Python function, configuration field or exception.
 draft: false
 weight: 70
 lang: en
@@ -14,22 +14,26 @@ cascade:
   type: doc
 ---
 
-:::{cards}
-:columns: 2
-:gap: medium
+## Commands and settings
 
-:::{card} API Reference
-:icon: code
-:link: ./api
-:description: Public API — run(), ServerConfig, ASGI types
-Complete reference for the pounce package.
-:::{/card}
+- [CLI reference](/docs/configuration/cli/) lists flags for `pounce serve`.
+- [Configuration files](/docs/configuration/) keep settings across restarts.
+- [ServerConfig](/docs/configuration/server-config/) lists defaults, types and stability.
+- [Protocol extras](/docs/get-started/installation/#optional-extras) lists the package names.
 
-:::{card} Error Reference
-:icon: alert-triangle
-:link: ./errors
-:description: Error hierarchy and common error messages
-Understanding Pounce's error types.
-:::{/card}
+## Python
 
-:::{/cards}
+[Start a server](/docs/reference/api/#pouncerun), [embed one](/docs/reference/api/#pounceembedded)
+or [test an endpoint](/docs/testing/). The [API reference](/docs/reference/api/)
+covers the ASGI types and events available to your code.
+
+## Errors and versions
+
+Look up the [exception class](/docs/reference/errors/) or
+[diagnose the symptom](/docs/troubleshooting/). Check [release notes](/releases/)
+before upgrading. Run `pounce serve --help` for the flags your version accepts.
+To print a configuration template with defaults, run the following command.
+
+```bash
+pounce config schema --output-format toml-template
+```

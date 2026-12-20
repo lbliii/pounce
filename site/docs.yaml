@@ -8,15 +8,15 @@ brand: true
 site:
   name: Pounce
   tagline: Python ASGI server
-  description: "Run a Python ASGI app, stream responses, choose a worker model and manage open connections during deployment."
+  description: "Serve an existing Python ASGI app on localhost or try a one-file example with Pounce."
   mark: P
   home:
     cta_primary:
-      label: Run an app
+      label: Run your app
       href: /docs/get-started/
     cta_secondary:
-      label: Plan a deployment
-      href: /docs/deployment/
+      label: Try a tiny app
+      href: /docs/get-started/quickstart/
   navigation:
     documentation:
       menu_label: Product
@@ -65,24 +65,24 @@ catalog:
   append_unlisted: false
   sections:
   - id: get-started
-  - id: about
-  - id: features
-    icon: sparkle
-  - id: protocols
-    icon: link
+  - id: tutorials
+  - id: testing
   - id: configuration
     icon: list
+  - id: protocols
+    icon: link
   - id: deployment
     icon: rocket
-  - id: testing
-  - id: tutorials
   - id: troubleshooting
     icon: activity
     label: Troubleshoot
-  - id: extending
-    icon: cube
   - id: reference
     icon: article
+  - id: features
+    icon: sparkle
+  - id: about
+  - id: extending
+    icon: cube
   - id: api
 
 mounts: mounts.yaml

@@ -12,17 +12,25 @@ category: how-to
 
 ## Recommended Configuration
 
+For a proxy on the same machine, start on loopback. Use a private interface
+or a platform-required bind address for a separate proxy. Check
+[proxy trust](../security/) before relying on forwarded headers.
+
 ```bash
 pounce serve --app myapp:app \
-    --host 0.0.0.0 \
+    --host 127.0.0.1 \
     --port 8000 \
-    --workers 0 \
+    --workers 1 \
     --log-level warning \
     --log-format json \
     --header-timeout 10 \
     --health-check-path /health \
     --shutdown-timeout 15
 ```
+
+Request `/health` and a real application route through the proxy. Increase
+the [worker count](../workers/) only after checking startup resources and
+measuring latency at the load you expect.
 
 ## Behind a Reverse Proxy
 

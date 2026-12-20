@@ -1,6 +1,6 @@
 ---
 title: Documentation
-description: Documentation for running, deploying, and tuning the Pounce Python ASGI server
+description: Serve an ASGI app, test a response and prepare for deployment.
 draft: false
 weight: 10
 lang: en
@@ -14,82 +14,29 @@ cascade:
 
 ## Learn Pounce
 
-Pounce is a Python ASGI server for deployments, streaming workloads, and
-free-threaded Python. Start with installation, then move into deployment, protocol
-support, and migration guides.
+[Serve your app](/docs/get-started/) with the same import path you use
+with Uvicorn. Starting from scratch? [Write one Python file](/docs/get-started/quickstart/)
+and see `Hello from Pounce!` in your terminal.
 
-:::{cards}
-:columns: 2
-:gap: medium
-
-:::{card} Get Started
-:icon: rocket
-:link: ./get-started/
-Install Pounce and serve your first ASGI app in minutes.
-:::{/card}
-
-:::{card} Protocols
-:icon: globe
-:link: ./protocols/
-HTTP/1.1, HTTP/2, WebSocket, and HTTP/3 — how each protocol layer works.
-:::{/card}
-
-:::{card} Configuration
-:icon: sliders
-:link: ./configuration/
-ServerConfig, CLI options, TLS setup, and tuning parameters.
-:::{/card}
-
-:::{card} Deployment
-:icon: server
-:link: ./deployment/
-Workers, compression, production hardening, and scaling.
-:::{/card}
-
-::::{card} Migrate from Uvicorn
-:icon: repeat
-:link: ./tutorials/migrate-from-uvicorn
-Switch from Uvicorn with minimal CLI and deployment changes.
-::::{/card}
-
-:::{/cards}
-
----
+- [Set up Python](/docs/get-started/installation/) with pip or uv.
+- [Move from Uvicorn](/docs/tutorials/migrate-from-uvicorn/) by comparing the same route on two ports.
+- [Test an endpoint](/docs/testing/) over a real connection.
+- [Watch a stream](/use-cases/streaming/) and check whether a proxy buffers it.
 
 ## Go Deeper
 
-:::{cards}
-:columns: 2
-:gap: medium
-
-:::{card} About
-:icon: info
-:link: ./about/
-Architecture, performance, thread safety, and comparisons.
-:::{/card}
-
-:::{card} Extending
-:icon: puzzle
-:link: ./extending/
-ASGI bridge internals, custom protocol handlers.
-:::{/card}
-
-:::{card} Tutorials
-:icon: book-open
-:link: ./tutorials/
-Step-by-step guides for common workflows and migrations.
-:::{/card}
-
-:::{card} Reference
-:icon: file-text
-:link: ./reference/
-Complete API reference, error codes, and configuration fields.
-:::{/card}
-
-:::{/cards}
-
----
+| Task | Where to look |
+| --- | --- |
+| Change a server setting | [CLI flags](/docs/configuration/cli/), [configuration files](/docs/configuration/) and [ServerConfig](/docs/configuration/server-config/) |
+| Add a protocol | [HTTP/1.1, HTTP/2, WebSocket and HTTP/3](/docs/protocols/) |
+| Deploy a service | [Production setup](/docs/deployment/), [workers](/docs/deployment/workers/) and [shutdown](/docs/deployment/lifecycle/) |
+| Run inside another program | [Embed a server](/docs/deployment/embedded/) or [integrate a framework](/docs/deployment/embedding/) |
+| Work with requests | [Static files, middleware and logging](/docs/features/) |
+| Compare servers | [Architecture](/docs/about/), [benchmarks](/docs/about/performance/) and [worker models](/docs/deployment/workers/) |
+| Write an integration | [Python reference](/docs/reference/) and [ASGI internals](/docs/extending/) |
 
 ## Troubleshooting
 
-Having issues? Check the [[docs/troubleshooting|troubleshooting guide]] for common problems and solutions.
+[Diagnose a startup or connection problem](/docs/troubleshooting/) or
+[look up an exception](/docs/reference/errors/). For version changes,
+see the [release notes](/releases/).

@@ -12,7 +12,7 @@ category: reference
 
 ## Public API
 
-The `pounce` package exports the following:
+These are selected imports from `pounce`. For server flags, see the [CLI reference](/docs/configuration/cli/).
 
 ```python
 from pounce import (
@@ -20,7 +20,7 @@ from pounce import (
     CORSMiddleware, SecurityHeadersMiddleware, Response,
     StaticFiles, create_static_handler,
     PounceError, LifespanError, ReloadError, SupervisorError, TLSError,
-    # Lifecycle events (new in 0.5)
+    # Lifecycle events
     BufferedCollector, LoggingCollector, NoopCollector,
     ConnectionOpened, RequestStarted, ResponseCompleted,
     ClientDisconnected, ConnectionCompleted,
@@ -30,37 +30,21 @@ from pounce import (
 
 ## `pounce.run()`
 
-Start a pounce server.
-
-```python
-def run(app: str | ASGIApp, **kwargs: Unpack[ServerConfigKwargs]) -> None:
-```
-
-**Parameters:**
-
-| Name | Type | Description |
-|------|------|-------------|
-| `app` | `str \| ASGIApp` | ASGI application import string (e.g., `"myapp:app"`) or an ASGI callable |
-| `**kwargs` | `ServerConfigKwargs` | Configuration overrides passed to `ServerConfig` |
-
-**Example:**
+Run the server in the calling thread until it stops. Save this as
+`serve.py` next to [`myapp.py`](/docs/get-started/quickstart/) and run
+`python serve.py`.
 
 ```python
 import pounce
 
-# Minimal
-pounce.run("myapp:app")
-
-# Configured
-pounce.run(
-    "myapp:app",
-    host="0.0.0.0",
-    port=8000,
-    workers=4,
-    compression=True,
-    server_timing=True,
-)
+if __name__ == "__main__":
+    pounce.run("myapp:app")
 ```
+
+Pass an import string or an ASGI callable. Supply [server settings](/docs/configuration/server-config/)
+as keyword arguments, or pass a `ServerConfig` as `config=`. Choose one form.
+For example, to see timing information in the response headers, replace the
+call above with `pounce.run("myapp:app", server_timing=True)`.
 
 ## `pounce.ServerConfig`
 
@@ -69,7 +53,7 @@ Frozen dataclass holding all server configuration. See [[docs/configuration/serv
 ```python
 from pounce import ServerConfig
 
-config = ServerConfig(host="0.0.0.0", port=8000, workers=4)
+config = ServerConfig(workers=4)
 print(config.resolve_workers())  # 4
 ```
 
@@ -87,6 +71,7 @@ HTTP/2 off unless the caller opts in. `Server.run()` is unchanged.
 
 ```python
 import pounce
+from myapp import app
 
 with pounce.embedded(app) as server:
     print(server.url)
@@ -206,7 +191,7 @@ All errors inherit from `PounceError`. See [[docs/reference/errors|Error Referen
 
 ## Lifecycle Events
 
-Pounce exports typed, frozen lifecycle events for framework-level observability. Events cross thread boundaries safely with zero copying or locking.
+Pounce exports typed, frozen lifecycle events for framework-level observability. If several workers share a collector, synchronize updates to its state.
 
 ```python
 from pounce import (
@@ -236,7 +221,7 @@ from pounce import (
 
 | Collector | Purpose |
 |-----------|---------|
-| `NoopCollector` | Default. Discards all events (zero overhead) |
+| `NoopCollector` | Default. Discards events |
 | `BufferedCollector` | Thread-safe buffer with auto-flush and batch callbacks |
 | `LoggingCollector` | Structured JSON logging with slow-request detection |
 

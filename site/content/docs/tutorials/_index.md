@@ -1,6 +1,6 @@
 ---
 title: Tutorials
-description: Step-by-step guides for common workflows and migrations
+description: Try Pounce with a local app, a second server or a streaming response.
 draft: false
 weight: 80
 lang: en
@@ -14,15 +14,9 @@ cascade:
   type: doc
 ---
 
-:::{cards}
-:columns: 2
-:gap: medium
+- [Start with one file](/docs/get-started/quickstart/) and change a greeting while the server runs.
+- [Move from Uvicorn](./migrate-from-uvicorn/) and compare a read-only route before switching.
+- [Check a streaming response](/use-cases/streaming/) directly and through a proxy.
+- [Serve a desktop interface](/use-cases/desktop/) only while its host program runs.
 
-:::{card} Migrate from Uvicorn
-:icon: arrow-right-circle
-:link: ./migrate-from-uvicorn
-:description: Switch from Uvicorn to Pounce with minimal changes
-Side-by-side comparison and migration steps.
-:::{/card}
-
-:::{/cards}
+For runnable apps, see the [examples and their expected output](https://github.com/lbliii/pounce/tree/main/examples).

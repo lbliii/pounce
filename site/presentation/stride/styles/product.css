@@ -389,6 +389,56 @@ body.fura-root[data-fura-presentation] {
   & .cta:focus-visible {
     outline-color: var(--ink);
   }
+  & .terminal {
+    min-width: 0;
+    padding: clamp(16px, 3vw, 36px);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  & .terminal :is(.code-block-wrapper, pre, code) {
+    color: var(--spot);
+    background: none;
+    border: 0;
+    padding: 0;
+    box-shadow: none;
+  }
+  & .terminal .code-block-wrapper {
+    margin: 0;
+    border-radius: 0;
+  }
+  & .command-label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  & .command-label button {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--accent);
+    font: 600 14px/2 var(--sans);
+  }
+  & .terminal pre {
+    margin-block: 12px;
+    font: 500 clamp(12px, 1.3vw, 18px)/1.65 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  & .terminal pre code {
+    font: inherit;
+  }
+  & .terminal p {
+    max-width: 53ch;
+    font-size: 15px;
+  }
+  & .terminal p + .code-block-wrapper {
+    border-top: 1px solid var(--line);
+    padding-top: 18px;
+    margin-top: 18px;
+  }
   & .lab {
     border-top: 1px solid var(--line);
     padding-block: 44px;
@@ -399,7 +449,8 @@ body.fura-root[data-fura-presentation] {
     margin-top: 12px;
   }
   & .lab p {
-    max-width: 54ch;
+    margin-top: 14px;
+    max-width: 48ch;
     font-size: 16px;
   }
   & .lab a {
