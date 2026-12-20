@@ -181,6 +181,7 @@ def _create_zoomies_datagram_protocol(
                     quic=quic,
                     h3=H3Connection(
                         sender=quic,
+                        is_client=False,
                         qpack_max_table_capacity=config.http3_qpack_max_table_capacity,
                     ),
                     last_addr=addr,
