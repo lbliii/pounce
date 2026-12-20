@@ -1,6 +1,0 @@
-mounts:
-  - id: pounce
-    label: Pounce
-    content_root: content
-    default: true
-    extensions: [".md"]
