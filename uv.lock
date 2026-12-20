@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.14"
 
 [[package]]
@@ -70,21 +70,22 @@ wheels = [
 
 [[package]]
 name = "bengal-chirp"
-version = "0.7.1"
+version = "0.15.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "bengal-pounce" },
     { name = "kida-templates" },
+    { name = "milo-cli" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d1/15/2c7cdadc6f8d00e14dc876a77e124e6cc66099f5a3a43e086590b7085bd2/bengal_chirp-0.7.1.tar.gz", hash = "sha256:56b2c27c441af6147af42fc6b4782a1af69515d09a9ef065cf265cbb3d329610", size = 598630, upload-time = "2026-05-30T13:20:42.976Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/37/e9/0676ba903ce8b467c4661453950ef5727b95d4f2307ba833b808e6978a94/bengal_chirp-0.15.3.tar.gz", hash = "sha256:e288530f7bcf5516a77d8c8af0bd55cc84ae709b525612a24e848f5e5f715f0d", size = 1550042, upload-time = "2026-12-20T12:48:31.006Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d1/fe/84bd657514043f64d59788cce645e7bd1e8cec93aea9f4a360e3aae62d32/bengal_chirp-0.7.1-py3-none-any.whl", hash = "sha256:13d8f154e64a4d43c49c15260d69345884e42a20669d9f591008822e0f3f34c0", size = 509006, upload-time = "2026-05-30T13:20:41.281Z" },
+    { url = "https://files.pythonhosted.org/packages/b1/98/236c2de7bf165ceec66669ce80fca297ecddb2c7d4c38b3e09b10523fb6b/bengal_chirp-0.15.3-py3-none-any.whl", hash = "sha256:b1132c49f43a1c7e8c871d91a4091865976efed6405e922ab3e6740a328b2766", size = 1253281, upload-time = "2026-12-20T12:48:29.362Z" },
 ]
 
 [[package]]
 name = "bengal-pounce"
-version = "0.11.1"
+version = "0.11.2"
 source = { editable = "." }
 dependencies = [
     { name = "h11" },
@@ -154,9 +155,9 @@ test-frameworks = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bengal-chirp", marker = "extra == 'chirp'", specifier = ">=0.7.1" },
-    { name = "bengal-zoomies", marker = "extra == 'full'", specifier = ">=0.3.1" },
-    { name = "bengal-zoomies", marker = "extra == 'h3'", specifier = ">=0.3.1" },
+    { name = "bengal-chirp", marker = "extra == 'chirp'", specifier = ">=0.15.3" },
+    { name = "bengal-zoomies", marker = "extra == 'full'", specifier = ">=0.3.3" },
+    { name = "bengal-zoomies", marker = "extra == 'h3'", specifier = ">=0.3.3" },
     { name = "h11", specifier = ">=0.16.0" },
     { name = "h2", marker = "extra == 'full'", specifier = ">=4.3.0" },
     { name = "h2", marker = "extra == 'h2'", specifier = ">=4.3.0" },
@@ -170,8 +171,8 @@ provides-extras = ["h2", "ws", "tls", "h3", "chirp", "full"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "bengal-chirp", specifier = ">=0.7.1" },
-    { name = "bengal-zoomies", specifier = ">=0.3.1" },
+    { name = "bengal-chirp", specifier = ">=0.15.3" },
+    { name = "bengal-zoomies", specifier = ">=0.3.3" },
     { name = "h2", specifier = ">=4.3.0" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "hypothesis", specifier = ">=6.151.10" },
@@ -208,14 +209,14 @@ test-frameworks = [
 
 [[package]]
 name = "bengal-zoomies"
-version = "0.3.1"
+version = "0.3.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/82/a5/b5bfffe65ba5c2305a1538ed07a1a295f9f13e5041eaf90b0821ccee5313/bengal_zoomies-0.3.1.tar.gz", hash = "sha256:a5de5249e08082bf427608f03913d4c3aff01ec02a4f4ec94ed085d4416c8323", size = 106121, upload-time = "2026-04-10T16:46:05.7Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/95/73/09f126ee92e1ba9a193c1309f5df01ce3156ce7a8d75a3e385fefeb1e76f/bengal_zoomies-0.3.3.tar.gz", hash = "sha256:7ba3184c0fa99bf6da4a1a38de3216054f98f5a79ecb4acd3c254d41d9804c48", size = 133661, upload-time = "2026-04-21T16:39:02.454Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f6/6c/c71ffe7af51793d4faeca608d2d61dc953734aea1ff0de984b7ac0caa7d1/bengal_zoomies-0.3.1-py3-none-any.whl", hash = "sha256:0b66646c87897be37a4158631331c94cf63c31572f8ac122f58ca5b12ce273b0", size = 67861, upload-time = "2026-04-10T16:46:04.318Z" },
+    { url = "https://files.pythonhosted.org/packages/29/7d/431f386febf15c0182bd65d71ab873c7f982d6293bdf49ce5afcc7ed5070/bengal_zoomies-0.3.3-py3-none-any.whl", hash = "sha256:e99849ec8ef4d0e86461213619a2705b588ac3f5946b880e9e6ae2c1ab9b6e91", size = 85618, upload-time = "2026-04-21T16:39:00.984Z" },
 ]
 
 [[package]]
@@ -690,11 +691,11 @@ sdist = { url = "https://files.pythonhosted.org/packages/5e/73/e01e4c5e11ad0494f
 
 [[package]]
 name = "kida-templates"
-version = "0.11.0"
+version = "0.16.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b9/23/b1db649aa88a1a2a8e3e2fd8f0aa6f1975799311754a56b8202b24c467b8/kida_templates-0.11.0.tar.gz", hash = "sha256:106dace9de272ee7af6577d6b4c439dd8be143acf8721c937366f84991d7f1a7", size = 612139, upload-time = "2026-07-07T18:10:19.095Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4d/17/bb45f48d930ddc5f2e677db3d07bec4d0800b60d2d402dea71b94479b8ac/kida_templates-0.16.1.tar.gz", hash = "sha256:f94d2393d91e0ae9de93566f0ce5c8578ec244498c714ca75bd7b81a66e36021", size = 856717, upload-time = "2026-12-20T12:07:43.924Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/82/a0/cd7571802488cb837f98600f17baca0c72d56c70cd1dea7becb77dccd43c/kida_templates-0.11.0-py3-none-any.whl", hash = "sha256:e8a874eebd5bc42669343b077bb14b7c38e8b24fba83ac4800c4261520eb3e9e", size = 426603, upload-time = "2026-07-07T18:10:17.38Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/de/eba9dd27c741426e4f1098f778992de26769b30c502c026c295ed5fa3365/kida_templates-0.16.1-py3-none-any.whl", hash = "sha256:c31e467d7e6abf403aa25f19e53ad1ef8a369b258a144dbfcfa46dbe96469cd8", size = 548909, upload-time = "2026-12-20T12:07:42.539Z" },
 ]
 
 [[package]]
@@ -792,14 +793,14 @@ wheels = [
 
 [[package]]
 name = "milo-cli"
-version = "0.4.1"
+version = "0.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "kida-templates" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/32/b3/62522258e57e4364913afc34859236dc498097d8d589f112554e3c37ab83/milo_cli-0.4.1.tar.gz", hash = "sha256:d9340609399d9d4e90413008cdd266746416b002c399aa24e85afefb7bdc7308", size = 296649, upload-time = "2026-07-07T20:12:36.856Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3f/a6/1348b5faf7eef71684076c8560b24fac3e33349cb411bab5a387b5fd4e7f/milo_cli-0.5.1.tar.gz", hash = "sha256:b64fdff1f8fee20bc28d3782d99e9b9e41dbf27f457757a145d6ce1fd209fa21", size = 318445, upload-time = "2026-12-12T15:08:03.395Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f6/bf/6cc21eb874a6d181d181c0b364589bc43a7c28bb5ffd45117d30e330edbb/milo_cli-0.4.1-py3-none-any.whl", hash = "sha256:017eacdbc557c31206cddea0786dc63563cb2e982efeecd8cf9ae9cab6d96526", size = 173106, upload-time = "2026-07-07T20:12:35.516Z" },
+    { url = "https://files.pythonhosted.org/packages/62/23/e8a1c158d4213cc816f8f8f49437eeb6765b29c45b215b751b4e5475b78c/milo_cli-0.5.1-py3-none-any.whl", hash = "sha256:cc4f878f4789020ba4beed7fcbf30c93c2481345125159257754bcc91b62f949", size = 193491, upload-time = "2026-12-12T15:08:01.874Z" },
 ]
 
 [[package]]
@@ -982,14 +983,14 @@ wheels = [
 
 [[package]]
 name = "patitas"
-version = "0.3.5"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a9/f2/5515ccb29656ba4285dca0325fa581229f945815975ed9735eb5a96fa428/patitas-0.3.5.tar.gz", hash = "sha256:5944be9ef0fd2573852c785ee80039412cea02fdc1296abf9b5b1d27fe862eb1", size = 221352, upload-time = "2026-03-09T21:54:06.804Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e8/99/c7c4ecb491c2057ff892812af0d943e29aed3738a694a03968f37f31c758/patitas-0.7.0.tar.gz", hash = "sha256:d442aea29c3566736583f071a0b48d67c980e068a8efdcdfaf0e2c3913546f55", size = 347565, upload-time = "2026-12-20T12:42:08.268Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a5/00/a73e99e95487add89d890ee3703c8143ee8e7caeccfab8cb90792d29709f/patitas-0.3.5-py3-none-any.whl", hash = "sha256:da841c65f036ec159065bf5c302bf416ba95e1511b8243676e8ceb390205271b", size = 214833, upload-time = "2026-03-09T21:54:05.499Z" },
+    { url = "https://files.pythonhosted.org/packages/34/bc/70ed6bd7a6e124516ad9aff01c0173a93d83c8f44cb927356b30e8abe527/patitas-0.7.0-py3-none-any.whl", hash = "sha256:49aa9fa92fd63ab3dafb362af207a3e360d2a7395be23cc1425696a1d34d898f", size = 268147, upload-time = "2026-12-20T12:42:06.967Z" },
 ]
 
 [[package]]
@@ -1376,11 +1377,11 @@ wheels = [
 
 [[package]]
 name = "rosettes"
-version = "0.2.0"
+version = "0.2.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/9d/54/3568ce0b0b12ecb9a763d8c6f77929b4ef3f60d0279f6336c877c631a23f/rosettes-0.2.0.tar.gz", hash = "sha256:538cd22f9c96e70bb743974af360c4e03f91ab80e9ed05356e2b192ab04fe633", size = 133807, upload-time = "2026-02-14T18:53:41.661Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9b/2b/182a3ccec95952dab87ff9248575dbc328b3eebe6c622b8f1041df3832be/rosettes-0.2.1.tar.gz", hash = "sha256:4692e59c482d17da1446d58ae5adb49f9121c9811a0cf1b95ebec88cc58691b2", size = 131349, upload-time = "2026-12-20T12:24:53.835Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d1/5f/b8eca9b4ba319ec3e7c0ef38665229a082af0a85d27898320a72ba9c7c33/rosettes-0.2.0-py3-none-any.whl", hash = "sha256:38272fa1a3332c9b53f8c5513de16bff3134d859362d1edfde9c28fd67cc8689", size = 202882, upload-time = "2026-02-14T18:53:39.814Z" },
+    { url = "https://files.pythonhosted.org/packages/1a/1a/44d00e9e7b148368a86d5128467ce983b2f52554281b52f55dced7569357/rosettes-0.2.1-py3-none-any.whl", hash = "sha256:a6a73700abf48ee1673b604c70adbf42c438e84c475c454bb41099a9e6f9b8f0", size = 201257, upload-time = "2026-12-20T12:24:52.567Z" },
 ]
 
 [[package]]

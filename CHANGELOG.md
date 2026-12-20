@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.11.2] — 2026-12-20
+
+### Changed
+
+- The h3 and full extras use bengal-zoomies 0.3.3 or later. The chirp extra installs bengal-chirp 0.15.3 or later.
+
+### Fixed
+
+- Pounce now opens HTTP/3 connections as the server so Zoomies allocates server-side QPACK streams. Enabling dynamic header compression no longer interrupts the QUIC handshake.
+
+
 ## [0.11.1] — 2026-12-15
 
 ### Added
