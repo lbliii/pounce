@@ -1,6 +1,7 @@
 ---
-title: Workers
-description: Configuring worker count and understanding thread vs process mode
+title: How many Uvicorn or Pounce workers do I need?
+nav_title: Workers
+description: Compare one and two ASGI workers under load. Calculate the database connections each process can use during a rolling deployment and check when threads share a pool.
 draft: false
 weight: 10
 lang: en
@@ -10,10 +11,60 @@ keywords: [workers, threads, processes, nogil, free-threading, cpu, scaling]
 category: how-to
 ---
 
+<span id="how-many-uvicorn-or-pounce-workers-do-i-need"></span>
+
+Start with one worker. Try two under the same load. Keep the smallest count that meets your response time and error targets while staying within your memory and database limits.
+
+What if two workers look great in a load test, but the first deploy with three starts timing out? Count the database pools that can be open **during the deploy**.
+
+## How many database connections can the workers open?
+
+Suppose the database allows 100 connections. Other services and maintenance need 20, leaving 80 for this app. You usually run two replicas, but a rolling update can bring up a third before the old one stops.
+
+Each worker process in this example creates one [SQLAlchemy QueuePool](https://docs.sqlalchemy.org/en/20/core/pooling.html#sqlalchemy.pool.QueuePool) with `pool_size=5` and `max_overflow=5`. Each pool can have ten connections checked out at once. It opens them as needed.
+
+```text
+1 replica with 2 worker processes
+├── process A → pool A → up to 10 connections
+└── process B → pool B → up to 10 connections
+                         20 per replica
+```
+
+| Workers per replica | Two replicas | Three during rollout | Fits the 80 available? |
+|---|---:|---:|---|
+| 1 | 20 | 30 | Yes |
+| 2 | 40 | 60 | Yes |
+| 3 | 60 | 90 | Only before the rollout |
+
+That third worker fits on a quiet day. During a rollout the app can ask for ten more connections than it has. To try your own numbers, substitute your highest simultaneous replica count and your actual pool limits.
+
+```python
+available = 100 - 20
+peak_replicas = 3
+per_pool = 5 + 5
+max_workers = available // (peak_replicas * per_pool)
+print(max_workers)  # 2 workers per replica
+```
+
+This gives an upper bound for this pool layout. If it returns zero, even one worker per replica can exceed the budget. Reduce the pool limit or rollout overlap before testing. For multiple pools per worker, add their limits. An unlimited overflow setting gives no finite bound.
+
+### Do threads change the calculation?
+
+[Uvicorn’s built-in worker manager](https://www.uvicorn.org/deployment/) starts separate processes. With a pool per process, count each one. For Pounce process workers, create process-local resources [after the fork](#process-workers-gil).
+
+For Pounce threads, count the pools your app actually creates. A single pool designed for concurrent use by those threads counts once per replica. A pool created in each worker’s startup hook counts once per worker. Check the driver’s thread and event-loop requirements before sharing a client. [Inspect process and cache markers](https://lbliii.github.io/lbliii/posts/pounce-free-threading-asgi-server/) to see which workers share a process.
+
+### Compare one worker with two
+
+For this example, two is the highest count worth testing. Use your normal request mix and the same instance size. Warm up the app before measuring each run.
+
+1. Run one worker at your busiest expected request rate. Record completed requests per second, p95 latency, errors, peak memory and database pool wait time.
+2. Repeat with two workers at the same offered rate. Record the worker mode too. Pounce can change execution mode as you add workers.
+3. If one already meets your targets, keep it as the baseline. If two improve latency but pool waits climb, check database capacity before spending more memory on workers.
+
 ## Worker Modes
 
-Start with the default, one async worker. Send representative traffic and
-record latency, errors and memory before increasing the count. If you set
+The default is one async worker. If you set
 `--workers 4` and leave `--worker-mode auto`, the startup output depends
 on whether Python’s global interpreter lock (GIL) is enabled.
 
@@ -131,18 +182,3 @@ The supervisor runs a health-check loop for multi-worker mode:
 - [[docs/deployment/embedding|Framework Embedding]] — Launcher and initialization contracts
 - [[docs/about/architecture|Architecture]] — Supervisor design
 - [[docs/deployment/production|Production]] — Full production setup
-
-## How many Uvicorn or Pounce workers do I need?
-
-Start with one worker and the actual application imports. Record throughput,
-tail latency, errors and memory at a fixed request rate. Repeat with two
-workers and the same payloads. Stop increasing the count when latency no
-longer improves or the service runs out of headroom.
-
-[Uvicorn starts separate processes](https://uvicorn.dev/deployment/).
-A module-level lookup table can be initialized in each one. With Pounce
-thread workers, an immutable table initialized once at import can be shared.
-A table built separately in every startup hook can still be duplicated.
-Use a shared store for changing state that must agree across hosts.
-
-[Inspect the process and cache markers in a local test](https://lbliii.github.io/lbliii/posts/pounce-free-threading-asgi-server/).
