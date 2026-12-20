@@ -21,6 +21,10 @@ proven, with the bounded lifecycle exception described below.
 WebSocket over HTTP/3 is not currently supported.
 :::
 
+
+To see which layer handles a datagram, [trace an HTTP/3 exchange in memory](https://lbliii.github.io/zoomies/docs/tutorials/client-server/).
+Pounce owns the socket. Zoomies handles the protocol.
+
 ## Install
 
 ```bash

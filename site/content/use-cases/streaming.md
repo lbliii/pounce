@@ -63,3 +63,30 @@ Repeat the `curl -N` request. Look for `heartbeat` events every second
 and `message` events every three seconds. Press Ctrl+C to disconnect.
 
 [Follow an ASGI request](/product/server/) · [Check what happens during shutdown](/product/lifecycle/)
+
+## Why does FastAPI send the whole response at once?
+
+Test the same [StreamingResponse](https://fastapi.tiangolo.com/advanced/custom-response/#streamingresponse)
+directly and through the proxy. Run this in a scratch application with a
+streaming client such as `curl -N`.
+
+```python
+import asyncio
+from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
+
+app = FastAPI()
+
+@app.get("/ticks")
+async def ticks():
+    async def lines():
+        for i in range(3):
+            yield f"{i}\n"
+            await asyncio.sleep(1)
+    return StreamingResponse(lines(), media_type="text/plain")
+```
+
+If the direct request streams but the public one arrives in a batch, inspect
+proxy buffering and compression. If both stream in curl, check whether your
+client waits for the full body or a newline. Switching ASGI servers cannot
+remove buffering in those layers.
