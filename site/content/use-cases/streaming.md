@@ -1,5 +1,6 @@
 ---
-title: "Where did the pause go?"
+title: "Why FastAPI StreamingResponse sends everything at once"
+nav_title: "Streaming responses"
 description: "Your app writes two lines a second apart. If the client gets both at once, compare the direct connection with the route through your proxy."
 layout: page
 type: doc
@@ -112,6 +113,38 @@ If the direct request streams but the public one arrives in a batch, inspect
 proxy buffering and compression. If both stream in curl, check whether your
 client waits for the full body or a newline. Switching ASGI servers cannot
 remove buffering in those layers.
+
+### Deploy the FastAPI stream on free-threaded Python
+
+Keep the same `ticks.py`. On a host with uv, create an isolated
+environment, then check the interpreter **after** it imports the app.
+
+```bash
+uv venv --python 3.14t .venv
+uv pip install --python .venv/bin/python fastapi bengal-pounce
+.venv/bin/python -c 'import sys, ticks, pounce; print(sys._is_gil_enabled())'
+.venv/bin/pounce serve --app ticks:app --host 127.0.0.1 --port 8000 --workers 2 --worker-mode async
+```
+
+Expect `False` for this environment. If it prints `True`, check the
+interpreter path and import warnings before drawing conclusions about
+threading. Keep this listener private and point the reverse proxy on
+the same machine at `127.0.0.1:8000`. Use the app directory as the
+service working directory and the absolute executable path in the service.
+
+```text
+FastAPI yields       0 ─── 1 ─── 2
+curl -N to Pounce    0 ─── 1 ─── 2
+curl -N via proxy    ·     ·     ·  012   ← first change in timing
+```
+
+That last row is an example of a buffered route. Reproduce it with
+[the ASGI streaming debugger](https://lbliii.github.io/lbliii/asgi-streaming-debugger/).
+For a real test, use the same client on both routes. If the proxy is
+nginx, inspect [proxy_buffering](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering)
+on the streaming location. Retest just that endpoint before changing a
+site-wide default. More workers let you handle more concurrent work.
+They cannot flush an intermediary's buffer.
 
 ### Why does the worker startup hook raise an assertion?
 
