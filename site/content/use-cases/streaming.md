@@ -67,26 +67,58 @@ and `message` events every three seconds. Press Ctrl+C to disconnect.
 ## Why does FastAPI send the whole response at once?
 
 Test the same [StreamingResponse](https://fastapi.tiangolo.com/advanced/custom-response/#streamingresponse)
-directly and through the proxy. Run this in a scratch application with a
-streaming client such as `curl -N`.
+directly and through the proxy. Save this as `ticks.py` in a scratch directory
+with FastAPI, Uvicorn and bengal-pounce installed.
 
 ```python
 import asyncio
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 
-app = FastAPI()
+api = FastAPI()
 
-@app.get("/ticks")
+@api.get("/ticks")
 async def ticks():
     async def lines():
         for i in range(3):
             yield f"{i}\n"
             await asyncio.sleep(1)
     return StreamingResponse(lines(), media_type="text/plain")
+
+async def app(scope, receive, send):
+    # This demo has no per-worker setup or cleanup.
+    if scope["type"] in {
+        "pounce.worker.startup",
+        "pounce.worker.draining",
+        "pounce.worker.shutdown",
+    }:
+        return
+    await api(scope, receive, send)
 ```
+
+Run one server at a time. In a second terminal, run
+`curl -N http://127.0.0.1:8000/ticks` for each server. Stop the first
+with Ctrl+C before starting the second.
+
+```sh
+uvicorn ticks:app --host 127.0.0.1 --port 8000
+pounce serve --app ticks:app --host 127.0.0.1 --port 8000
+```
+
+Both servers delivered `0`, `1` and `2` about one second apart on loopback
+with FastAPI 0.168.3, Uvicorn 0.58.0 and Pounce 0.11.2 on Python 3.14t.
 
 If the direct request streams but the public one arrives in a batch, inspect
 proxy buffering and compression. If both stream in curl, check whether your
 client waits for the full body or a newline. Switching ASGI servers cannot
 remove buffering in those layers.
+
+### Why does the worker startup hook raise an assertion?
+
+When we served the FastAPI object directly, Starlette 1.11.2 rejected
+Pounce’s extra worker scopes. The stream still worked, but Pounce logged
+warnings at startup and shutdown. The wrapper above handles just those
+optional worker events and forwards ordinary ASGI lifespan, HTTP and
+WebSocket calls. If your app needs [per-worker initialization](/docs/deployment/workers/),
+implement the hooks instead of skipping them. Investigate any exception
+from the application’s own lifespan handler separately.
