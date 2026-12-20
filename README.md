@@ -95,6 +95,10 @@ must supply an importable `app_path="module:attribute"`.
 For runtime diagnostics, enable [`/_pounce/info`](https://lbliii.github.io/pounce/docs/deployment/observability/).
 Access defaults to loopback.
 
+[Run the same ASGI response check on Uvicorn and Pounce](https://lbliii.github.io/pounce/docs/tutorials/migrate-from-uvicorn/#check-one-asgi-response).
+Before adding workers, [calculate the database connection budget](https://lbliii.github.io/pounce/docs/deployment/workers/#how-many-database-connections-can-the-workers-open).
+[Trace a request that fails only after deployment](https://lbliii.github.io/lbliii/python-web-troubleshooting/).
+
 ## Performance
 
 The [December 15, 2026 Linux run](https://github.com/lbliii/pounce/actions/runs/49617153484)

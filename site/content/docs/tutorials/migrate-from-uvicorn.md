@@ -22,14 +22,14 @@ Leave Uvicorn running on port 8000. For example, if you normally start it
 from the project directory, use this command.
 
 ```bash
-uvicorn myapp:app --port 8000
+uvicorn myapp:app --host 127.0.0.1 --port 8000
 ```
 
 In a second terminal with the same environment, start Pounce on port 8001.
 
 ```bash
 python -m pip install bengal-pounce
-pounce serve --app myapp:app --port 8001
+pounce serve --app myapp:app --host 127.0.0.1 --port 8001 --workers 1
 ```
 
 Use a third terminal to compare a known read-only route. Substitute the
@@ -57,6 +57,50 @@ have compared [worker behavior](/docs/deployment/workers/) and
 
 Compare status, content type and body. Request IDs and dates can differ.
 Check redirects and error responses too.
+
+## Check one ASGI response
+
+To reproduce the table without your own application, stop both test
+servers and save this as `myapp.py` in a scratch directory. This tiny
+ASGI app only handles HTTP and the startup and shutdown messages.
+
+```python
+async def app(scope, receive, send):
+    if scope["type"] == "lifespan":
+        while True:
+            event = await receive()
+            if event["type"] == "lifespan.startup":
+                await send({"type": "lifespan.startup.complete"})
+            elif event["type"] == "lifespan.shutdown":
+                await send({"type": "lifespan.shutdown.complete"})
+                return
+    if scope["type"] != "http":
+        return  # Ignore optional server hooks.
+    await send({"type": "http.response.start", "status": 200,
+                "headers": [(b"content-type", b"application/json")]})
+    await send({"type": "http.response.body", "body": b'{"ok":true}'})
+```
+
+Run the two server commands above from that directory. In a third terminal,
+run this Python check. It ignores headers such as `Date` that can legitimately
+differ between requests.
+
+```python
+import json
+from urllib.request import urlopen
+
+for port in (8000, 8001):
+    with urlopen(f"http://127.0.0.1:{port}/", timeout=3) as response:
+        assert response.status == 200
+        assert response.headers.get_content_type() == "application/json"
+        assert json.load(response) == {"ok": True}
+```
+
+If both requests pass, stop the test servers. Repeat with a read-only
+route on your own app before switching traffic. A matching response tells
+you nothing about database capacity. [Count the connections workers can open](https://lbliii.github.io/pounce/docs/deployment/workers/#how-many-database-connections-can-the-workers-open)
+before raising the worker count. If the mismatch appears only through a proxy,
+[follow the request from the browser](https://lbliii.github.io/lbliii/python-web-troubleshooting/).
 
 ## Flag Mapping
 
