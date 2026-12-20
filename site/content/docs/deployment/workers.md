@@ -48,6 +48,8 @@ print(max_workers)  # 2 workers per replica
 
 This gives an upper bound for this pool layout. If it returns zero, even one worker per replica can exceed the budget. Reduce the pool limit or rollout overlap before testing. For multiple pools per worker, add their limits. An unlimited overflow setting gives no finite bound.
 
+Set the extra replicas to one in the [worker and database pool calculator](https://lbliii.github.io/lbliii/asgi-worker-calculator/). Try a shared pool only if the workers really share the same engine. Then [compare one and two workers on the same ASGI handler](https://lbliii.github.io/lbliii/uvicorn-pounce-memory/) to check the memory trade-off separately.
+
 ### Do threads change the calculation?
 
 [Uvicorn’s built-in worker manager](https://www.uvicorn.org/deployment/) starts separate processes. With a pool per process, count each one. For Pounce process workers, create process-local resources [after the fork](#process-workers-gil).

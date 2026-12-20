@@ -99,6 +99,8 @@ Access defaults to loopback.
 Before adding workers, [calculate the database connection budget](https://lbliii.github.io/pounce/docs/deployment/workers/#how-many-database-connections-can-the-workers-open).
 [Trace a request that fails only after deployment](https://lbliii.github.io/lbliii/python-web-troubleshooting/).
 
+[Try the ASGI worker calculator](https://lbliii.github.io/lbliii/asgi-worker-calculator/) · [Download the Python example](https://lbliii.github.io/lbliii/assets/labs/pounce.zip) · [Uvicorn vs Pounce worker memory](https://lbliii.github.io/lbliii/uvicorn-pounce-memory/)
+
 ## Performance
 
 The [December 15, 2026 Linux run](https://github.com/lbliii/pounce/actions/runs/49617153484)
