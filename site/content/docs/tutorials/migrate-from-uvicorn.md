@@ -13,7 +13,10 @@ category: how-to
 
 ## Overview
 
-Keep your ASGI app and its import path. In a Python 3.14+ test environment,
+If you already have an app, keep its import path and pick one read-only
+route. To try both servers from an empty folder, start with the
+[standalone ASGI example](#check-one-asgi-response). Install `uvicorn`
+and `bengal-pounce` in the same Python 3.14+ environment. For a real app,
 use test data and disable duplicate background jobs before starting two copies.
 
 ## CLI Comparison
@@ -60,8 +63,8 @@ Check redirects and error responses too.
 
 ## Check one ASGI response
 
-To reproduce the table without your own application, stop both test
-servers and save this as `myapp.py` in a scratch directory. This tiny
+To reproduce the table without your own application, start with ports
+8000 and 8001 free. Save this as `myapp.py` in a scratch directory. This tiny
 ASGI app only handles HTTP and the startup and shutdown messages.
 
 ```python
