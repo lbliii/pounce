@@ -1,6 +1,6 @@
 ---
 title: Configuration
-description: ServerConfig, CLI options, TLS, and display settings
+description: Set a port for one run or save defaults for the project.
 draft: false
 weight: 40
 lang: en
@@ -14,36 +14,34 @@ cascade:
   type: doc
 ---
 
-:::{cards}
-:columns: 2
-:gap: medium
+## Try a setting
 
-:::{card} ServerConfig
-:icon: settings
-:link: ./server-config
-:description: The frozen dataclass that controls everything
-All configuration fields, defaults, and validation rules.
-:::{/card}
+Add a [CLI flag](/docs/configuration/cli/) to change one run. For example,
+to serve [the sample app](/docs/get-started/quickstart/) on port 8001, run
+the following command.
 
-:::{card} CLI Reference
-:icon: terminal
-:link: ./cli
-:description: Command-line options for the pounce command
-All flags and arguments.
-:::{/card}
+```bash
+pounce serve --app myapp:app --port 8001
+```
 
-:::{card} TLS
-:icon: lock
-:link: ./tls
-:description: Setting up TLS termination
-Certificate configuration and ALPN for HTTP/2.
-:::{/card}
+Check `http://127.0.0.1:8001/`. Stop the server with Ctrl+C.
 
-:::{card} Display & Signage
-:icon: monitor
-:link: ./display
-:description: Application banner and startup display modes
-Name, version, tagline, and signage layout.
-:::{/card}
+## Keep the setting
 
-:::{/cards}
+Save this line in `pounce.toml` in the directory where you start Pounce.
+
+```toml
+port = 8001
+```
+
+Alternatively, put the line under `[tool.pounce]` in `pyproject.toml`.
+Pounce checks `pounce.toml` first. Start it again with
+`pounce serve --app myapp:app` and check the port. Explicit flags override
+file settings. Use `--config` to select a file elsewhere.
+
+## Look up a setting
+
+- [ServerConfig](./server-config/) lists types, defaults and beta fields.
+- [TLS](./tls/) covers certificates and HTTP/2 negotiation.
+- [Display and signage](./display/) controls the startup banner.
+- [Python API](/docs/reference/api/#pouncerun) shows how to pass settings from a script.

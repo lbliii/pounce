@@ -6,13 +6,42 @@
  <div class="night">
   <section class="stride-lead" id="page-content">
     <div class="intro">
-      <div class="eyebrow">Python ASGI server</div>
-      <h1>Watch a<br>response<br><em>arrive.</em></h1>
-      <p>Pounce serves Python ASGI apps. Try the simulator to see how a proxy can change when a client receives each chunk.</p>
+      <div class="eyebrow">Pounce · Python 3.14+ · Beta</div>
+      <h1>Serve your<br><em>ASGI app.</em></h1>
+      <p>Pounce is a Python ASGI server. Run your FastAPI, Starlette or Django app on localhost.</p>
       <div class="actions">
-        <a class="cta" href="/docs/get-started/">Run an app →</a>
-        <a href="/docs/deployment/">Plan a deployment</a>
+        <a class="cta" href="/docs/get-started/">Run your app →</a>
+        <a href="/docs/get-started/quickstart/">Try a tiny app</a>
       </div>
+    </div>
+    <div class="terminal">
+      <div class="code-block-wrapper">
+        <div class="command-label">
+          <span class="small">01 &nbsp; / &nbsp; Start the server</span>
+          <button type="button" data-fura-copy-code>Copy</button>
+        </div>
+        <pre><code>python -m pip install bengal-pounce
+pounce serve --app myapp:app</code></pre>
+      </div>
+      <p>In your project’s environment, use <code>myapp:app</code> for an app named <code>app</code> in <code>myapp.py</code>.</p>
+      <div class="code-block-wrapper">
+        <div class="command-label">
+          <span class="small">02 &nbsp; / &nbsp; In another terminal</span>
+          <button type="button" data-fura-copy-code>Copy</button>
+        </div>
+        <pre><code>curl -i http://127.0.0.1:8000/</code></pre>
+      </div>
+      <p>Check a known route for its usual status and body. Stop the server with Ctrl+C.</p>
+    </div>
+  </section>
+  <section class="lab" id="streaming">
+    <div>
+      <div class="eyebrow">Streaming responses</div>
+      <h2>Watch a response arrive.</h2>
+      <p>The app writes two lines a second apart. Switch to Buffered to see what happens when a proxy waits for both lines before forwarding them.</p>
+      <p>Use <code>curl -N</code> to compare a direct request with one through your proxy.
+        <a href="/use-cases/streaming/">Run the streaming example →</a>
+      </p>
     </div>
     <figure data-plume-timeline="pounce-trace">
       <div class="scope">
@@ -45,20 +74,10 @@
       <figcaption id="explain" class="note" aria-live="polite">Streaming · The client sees “first” immediately and “last” a second later.</figcaption>
     </figure>
   </section>
-  <aside class="lab">
-    <div>
-      <div class="eyebrow">The ASGI example</div>
-      <h2>Mind the gap.</h2>
-    </div>
-    <p>The app pauses between writes. If a proxy buffers the response, both chunks can arrive together.
-      Compare direct and proxied requests with <code>curl -N</code>.
-      <a href="/use-cases/streaming/">Run the streaming example →</a>
-    </p>
-  </aside>
  </div>
  {% include "partials/discover.html" %}
   <section class="guide docs-content">
-   <h2>Run it locally</h2>
+   <h2>Run an app factory</h2>
    {{ node | doc_body | boost_doc_links }}
  </section>
  {% include "partials/site_footer.html" %}

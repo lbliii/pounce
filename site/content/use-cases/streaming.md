@@ -8,7 +8,7 @@ weight: 10
 
 ## Send two lines
 
-The [homepage simulator](/) illustrates the timing. To see it on a real connection, install `bengal-pounce` on Python 3.14 or later. Save this as `example.py`.
+The [homepage simulator](/#streaming) illustrates the timing. To see it on a real connection, install `bengal-pounce` on Python 3.14 or later. Save this as `example.py`.
 
 ```python
 import asyncio
@@ -49,5 +49,17 @@ Expect `first`, a pause, then `last`. The pause comes from the example applicati
 ## Compare the public route
 
 Repeat the request through your staging proxy. If only the proxied request arrives as a pair, inspect response buffering and compression there. If both runs arrive together, check when the app sends each body message and whether the client waits for the whole body.
+
+## Test server-sent events
+
+For a longer stream, run the [SSE example](https://github.com/lbliii/pounce/blob/main/examples/streaming_sse.py)
+from a Pounce checkout. Stop the two-line example first.
+
+```bash
+pounce serve --app examples.streaming_sse:app
+```
+
+Repeat the `curl -N` request. Look for `heartbeat` events every second
+and `message` events every three seconds. Press Ctrl+C to disconnect.
 
 [Follow an ASGI request](/product/server/) · [Check what happens during shutdown](/product/lifecycle/)

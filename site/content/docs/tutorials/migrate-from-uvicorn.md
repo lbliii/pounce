@@ -1,6 +1,6 @@
 ---
 title: Migrate from Uvicorn
-description: Switch from Uvicorn to Pounce with minimal changes
+description: Compare a read-only route, map server flags and rehearse a switch.
 draft: false
 weight: 10
 lang: en
@@ -12,17 +12,35 @@ category: how-to
 
 ## Overview
 
-If you're running an ASGI app with Uvicorn today, switching to Pounce is straightforward. The CLI syntax and configuration concepts are similar.
+Keep your ASGI app and its import path. In a Python 3.14+ test environment,
+use test data and disable duplicate background jobs before starting two copies.
 
 ## CLI Comparison
 
-```bash
-# Uvicorn
-uvicorn myapp:app --host 0.0.0.0 --port 8000 --workers 4 --reload
+Leave Uvicorn running on port 8000. For example, if you normally start it
+from the project directory, use this command.
 
-# Pounce
-pounce serve --app myapp:app --host 0.0.0.0 --port 8000 --workers 4 --reload
+```bash
+uvicorn myapp:app --port 8000
 ```
+
+In a second terminal with the same environment, start Pounce on port 8001.
+
+```bash
+python -m pip install bengal-pounce
+pounce serve --app myapp:app --port 8001
+```
+
+Use a third terminal to compare a known read-only route. Substitute the
+path your application serves.
+
+```bash
+curl -i http://127.0.0.1:8000/
+curl -i http://127.0.0.1:8001/
+```
+
+Compare status, content type and body. Request IDs and dates can differ.
+Check redirects and error responses too.
 
 ## Flag Mapping
 
@@ -30,110 +48,60 @@ pounce serve --app myapp:app --host 0.0.0.0 --port 8000 --workers 4 --reload
 |--------------|-------------------|-------|
 | `--host` | `--host` | Same |
 | `--port` | `--port` | Same |
-| `--workers` | `--workers` | Pounce uses threads on 3.14t |
+| `--workers` | `--workers` | Check the worker model below before increasing the count |
 | `--reload` | `--reload` | Built-in, no watchfiles needed |
-| `--log-level` | `--log-level` | Same levels |
+| `--log-level` | `--log-level` | Check accepted levels in the CLI reference |
 | `--ssl-certfile` | `--ssl-certfile` | Same |
 | `--ssl-keyfile` | `--ssl-keyfile` | Same |
 | `--root-path` | `--root-path` | Same |
 | `--no-access-log` | `--no-access-log` | Same |
-| `--factory` | *(automatic)* | Use `myapp:create_app()` syntax |
-| `--http h11` | *(default)* | h11 is the default backend |
-| `--http httptools` | *(not needed)* | Built-in fast parser handles this |
+| `--factory` | *(automatic)* | Use `'myapp:create_app()'` syntax |
+| `--http h11` | *(default)* | Async workers use h11 |
+| `--http httptools` | No direct equivalent | Sync workers have a built-in HTTP/1.1 parser |
 | `--ws websockets` | `bengal-pounce[ws]` | Uses wsproto instead |
-| `--h11-max-incomplete-event-size` | `ServerConfig(h11_max_incomplete_event_size=...)` | Programmatic only (no CLI flag) |
+| `--h11-max-incomplete-event-size` | `ServerConfig(h11_max_incomplete_event_size=...)` | Python or TOML |
 
 ## Programmatic Comparison
 
-```python
-# Uvicorn
-import uvicorn
-uvicorn.run("myapp:app", host="0.0.0.0", port=8000, workers=4)
-
-# Pounce
-import pounce
-pounce.run("myapp:app", host="0.0.0.0", port=8000, workers=4)
-```
+In your launcher, replace `uvicorn.run("myapp:app", port=8000)` with
+`pounce.run("myapp:app", port=8000)` and import `pounce`.
+See the [Python API](/docs/reference/api/#pouncerun).
 
 ## Key Differences
 
-:::{dropdown} Worker model
-:icon: cpu
-
-Pounce uses threads on Python 3.14t. In that runtime mode, this means:
-
-- **Lower memory** — One copy of the app instead of N
-- **Shared state** — Frozen config is shared, not duplicated
-- **No fork** — No copy-on-write, no IPC overhead
-
-On a standard GIL build, Pounce instead uses forked process workers. Keep
-pre-fork application state fork-safe, initialize process-local resources in
-`pounce.worker.startup`, or choose `--workers 1`. See
-[[docs/deployment/workers|Workers]] before migrating a launcher that creates
-threads, executors, locks, or connection pools before server startup.
-:::
-
-:::{dropdown} Compression
-:icon: archive
-
-Pounce includes built-in compression (zstd + gzip). Uvicorn does not — you'd typically handle this in middleware or a reverse proxy.
-:::
-
-:::{dropdown} Server-Timing
-:icon: clock
-
-Pounce can inject `Server-Timing` headers automatically (`--server-timing`). Uvicorn has no equivalent.
-:::
-
-:::{dropdown} HTTP/2
-:icon: globe
-
-Pounce supports HTTP/2 via `bengal-pounce[h2]`. Uvicorn does not support HTTP/2.
-:::
+- **Workers.** The default is one async worker. With multiple automatic workers and the GIL enabled, Pounce uses `fork`. Create pools, threads and process-local clients in `pounce.worker.startup` after the fork. With the GIL disabled, threads share your app. Review [worker safety](/docs/deployment/workers/) first.
+- **Headers.** Check the host, scheme and client address behind your proxy. Configure [proxy trust](/docs/deployment/security/) for the peers you control.
+- **Compression.** Pounce can compress responses with gzip or zstd. If your middleware or proxy handles compression, try `--no-compression` and compare [stream timing](/use-cases/streaming/).
+- **Protocols.** Install [extras](/docs/get-started/installation/#optional-extras) for WebSocket or HTTP/2. Test the actual handshake through your proxy.
 
 ## Migration Steps
 
-:::{steps}
-:::{step} Install Pounce
+### Install Pounce
 
-```bash
-uv add bengal-pounce
-```
+Add `bengal-pounce` and the extras you tested to your project dependencies.
+For a uv project, use `uv add bengal-pounce` and commit the updated lockfile.
 
-:::{/step}
-:::{step} Replace the run command
+### Replace the run command
 
-```bash
-# Before
-uvicorn myapp:app --host 0.0.0.0 --workers 4
+Map the flags you use and repeat the comparison with your intended worker
+count. Reserve `--reload` for development.
 
-# After
-pounce serve --app myapp:app --host 0.0.0.0 --workers 4
-```
+### Update Dockerfile / systemd
 
-:::{/step}
-:::{step} Update Dockerfile / systemd
+Update the container command or service unit in staging. Check startup,
+readiness and [shutdown with an open request](/docs/deployment/lifecycle/).
 
-Update deployment configs if applicable.
+### Test your application
 
-:::{/step}
-:::{step} Test your application
-
-Pounce serves standard ASGI, so any compliant app works without code changes.
-
-:::{/step}
-:::{/steps}
+Compare errors and latency under the same load. Use `--server-timing`
+for a breakdown of time spent inside Pounce.
 
 ## Verify Migration
 
-**Migration Verification**
-
-- [ ] Pounce installed (`pounce --help` works)
-- [ ] Run command replaced (uvicorn → pounce)
-- [ ] Dockerfile / systemd updated if applicable
-- [ ] Application tested and serving correctly
+Before switching traffic, confirm that your health probe, redirects,
+streaming clients and WebSockets behave as expected. Keep the old launch
+command available until the new deployment meets your service targets.
 
 ## See Also
 
-- [[docs/get-started/quickstart|Quickstart]] — Getting started with Pounce
-- [[docs/about/comparison|When to Use Pounce]] — Architecture and deployment
+[CLI flags](/docs/configuration/cli/) · [Compare servers](/docs/about/comparison/) · [Deployment](/docs/deployment/)

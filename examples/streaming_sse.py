@@ -1,9 +1,8 @@
 """
 Server-Sent Events (SSE) streaming example.
 
-Streams named events with JSON payloads — more realistic than a bare
-``data: tick N`` loop.  Demonstrates pounce's streaming-first pipeline:
-body chunks flow directly to the socket, never buffered.
+Send named events with JSON payloads. Compare a direct connection with a
+request through your proxy to spot buffering.
 
 Run it:
     pounce serve --app examples.streaming_sse:app

@@ -1,43 +1,43 @@
 # Pounce Examples
 
-Example code and prototypes for pounce features. Each example is a standalone
-ASGI app you can run directly.
-
 ## Running examples
 
-Most examples expose an ASGI `app` (or a `create_app()` factory) and are meant
-to be served with the canonical CLI:
+From the root of this checkout, activate a Python 3.14+ virtual environment.
+For a first request, run [hello.py](hello.py).
 
 ```bash
-pounce serve --app examples.<name>:app
+python -m pip install bengal-pounce
+pounce serve --app examples.hello:app
 ```
 
-A few examples (`production_server`, `metrics_monitoring`, `rate_limiting_demo`,
-`static_files`, `http3_prototype`, `programmatic_server`, `embedded_server`,
-`subinterpreter_server`, `bounded_render`, `railway_deploy`, `multi_tenant_app`) configure the
-server in code and can be launched with `python examples/<name>.py`. The run
-command in the index below is authoritative for each example.
+In another terminal, run `curl -i http://127.0.0.1:8000/`. Expect
+`HTTP/1.1 200` and `Hello, World!`. Stop the server with Ctrl+C before
+starting another example on the same port.
 
-Optional extras some examples need:
+No checkout? [Try the one-file app](https://lbliii.github.io/pounce/docs/get-started/quickstart/).
+Examples on `main` can use unreleased features. For those, run `uv sync --group dev`
+and prefix the command in the index with `uv run`.
+
+Most examples expose an ASGI callable. Others start the server from Python.
+Use the command in each row. Install any extra listed there first.
 
 ```bash
-pip install bengal-pounce[ws]    # WebSocket examples (wsproto)
-pip install bengal-pounce[h3]    # HTTP/3 prototype (zoomies)
-pip install bengal-chirp         # chirp framework example
+python -m pip install 'bengal-pounce[ws]'  # WebSocket
+python -m pip install 'bengal-pounce[h3]'  # HTTP/3 prototype
+python -m pip install bengal-chirp         # Chirp examples
 ```
 
 ## Index
 
-All 23 examples (excluding `__init__.py`) are listed below. The smoke tests in
-[`tests/integration/test_examples.py`](../tests/integration/test_examples.py)
-keep these run commands and endpoints honest.
+[Smoke tests](../tests/integration/test_examples.py) exercise selected examples.
+The HTTP/3 example is an optional, limited prototype and needs a TLS certificate.
 
 ### Getting Started
 
 | File | What it shows | Run | Endpoints / output | Extras | Status |
 |------|---------------|-----|--------------------|--------|--------|
 | `hello.py` | The simplest ASGI app — start here. | `pounce serve --app examples.hello:app` | `GET /` → `Hello, World!` | none | production |
-| `factory_app.py` | App-factory pattern (`module:create_app()`). | `pounce serve --app examples.factory_app:create_app()` | `GET /` → `Hello from factory!` | none | production |
+| `factory_app.py` | App-factory pattern (`module:create_app()`). | `pounce serve --app 'examples.factory_app:create_app()'` | `GET /` → `Hello from factory!` | none | production |
 | `programmatic_server.py` | Start/serve/shutdown the `pounce.Server` from code. | `python examples/programmatic_server.py` | `GET /` → greeting; self-shuts down after 3s | none | production |
 | `embedded_server.py` | In-process `pounce.embedded` server with a ready signal and `stop()`. | `python examples/embedded_server.py` | `GET /` → `Hello from embedded pounce!` | none | example |
 | `lifespan.py` | ASGI lifespan startup/shutdown with a thread-safe counter. | `pounce serve --app examples.lifespan:app` | `GET /` → `request #N` | none | production |
@@ -52,7 +52,7 @@ keep these run commands and endpoints honest.
 | `compression_demo.py` | Automatic zstd/gzip negotiation on a ~2 KB payload. | `pounce serve --app examples.compression_demo:app` | `GET /` → JSON; observe `Content-Encoding` | none | production |
 | `static_files.py` | `StaticFiles` mounts with custom cache control and MIME types. | `python examples/static_files.py` | `GET /` (API), `/static/`, `/assets/` | none | production |
 | `file_upload.py` | Streaming uploads with visible backpressure / flow control. | `pounce serve --app examples.file_upload:app --server-timing` | `GET /` (upload form), `POST /upload` → byte stats JSON | none | production |
-| `streaming_sse.py` | Server-Sent Events streamed chunk-by-chunk (never buffered). | `pounce serve --app examples.streaming_sse:app` | `GET /` → `text/event-stream` (`heartbeat` + `message` events) | none | production |
+| `streaming_sse.py` | Read Server-Sent Events with `curl -N http://127.0.0.1:8000/`. | `pounce serve --app examples.streaming_sse:app` | `GET /` → `text/event-stream` (`heartbeat` + `message` events) | none | production |
 
 ### Realtime
 
@@ -85,7 +85,7 @@ keep these run commands and endpoints honest.
 | `bounded_render.py` | Offload selected CPU-heavy HTML renders while keeping short requests on async workers. | `PYTHON_GIL=0 python examples/bounded_render.py` | `GET /report`, `GET /health` | free-threaded Python, `bengal-chirp` | prototype |
 | `http3_prototype.py` | Minimal HTTP/3 (QUIC) request/response via zoomies. | `python examples/http3_prototype.py` | `GET /` over HTTP/3 on `:4433` (TLS required) | `h3` + TLS cert | prototype |
 
-> **Status legend:** `production` — safe pattern to copy into real apps;
+> **Status legend:** `production` — deployment pattern to review against your own settings,
 > `example` — illustrative, tuned for demos (low limits, localhost binds);
 > `prototype` — optional-limited, not part of the core contract.
 

@@ -2,8 +2,8 @@
   <div class="spread">
     <div>
       <span class="stamp">Worker selection</span>
-      <h2>Where will it run?</h2>
-      <p>Choose a runtime to see how Pounce places four workers in automatic mode. A single worker takes the direct async path on either runtime.</p>
+      <h2>What do workers share?</h2>
+      <p>The default is one async worker. With four workers in automatic mode, the global interpreter lock (GIL) determines whether they share an app.</p>
       <a class="more" href="/product/workers/">Explore worker models →</a>
     </div>
     <fieldset>
@@ -18,7 +18,7 @@
       <div class="sample second">
         <strong>Four threads in one process</strong>
         <div class="workers" aria-hidden="true"><i>01</i><i>02</i><i>03</i><i>04</i></div>
-        <p>On Python 3.14t with the GIL off, sync workers share memory. Review changes to shared state.</p>
+        <p>On Python 3.14t with the GIL off, sync workers share memory. Protect concurrent writes to shared state.</p>
       </div>
     </fieldset>
   </div>

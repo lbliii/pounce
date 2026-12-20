@@ -12,9 +12,9 @@ category: explanation
 
 # When to Use Pounce
 
-Pounce is built for Python 3.14t and the free-threading model. If you are evaluating
-Python ASGI servers, the main distinction is its worker model: threads on 3.14t,
-automatic process fallback on GIL builds.
+If you want workers to share a large read-only cache, test Pounce on
+free-threaded Python. For a service that streams updates, measure what
+clients receive while other requests compete for the same workers.
 
 ## Compare the same workload
 
@@ -27,22 +27,18 @@ alongside memory use.
 
 ## Pounce's Model
 
-- **Thread-based parallelism** — N worker threads share one interpreter, one copy of your app
-- **Shared memory** — Workers can share application state and caches
-- **Streaming-first** — Handles response chunks as the application sends them
-- **Fast-path parsing** — Built-in HTTP/1.1 parser on the sync worker hot path
-- **Thread-worker reload** — Rolling restart with generational worker swap on supported 3.14t thread-worker deployments
-- **Pure Python** — Two required deps (h11 + milo-cli); the request hot path uses only h11. Debuggable, hackable, readable
-- **Optional extras** — HTTP/2, WebSocket, TLS, HTTP/3 via `bengal-pounce[h2]`, `bengal-pounce[ws]`, `bengal-pounce[tls]`, `bengal-pounce[h3]`
+One automatic worker runs asynchronously. With multiple workers, Pounce
+uses sync threads when the GIL is disabled and forked processes when it
+is enabled. [Check your startup code](../../deployment/workers/) before
+changing modes. Async workers use h11 for HTTP/1.1. Sync workers have
+a built-in parser. [Other protocols](../../protocols/) need extras.
 
 ## When Pounce Fits
 
-- You're on **Python 3.14t** and want thread-based parallelism
-- You want **shared memory** across workers
-- You need **streaming responses** and want to tune the worker model
-- You want **stdlib compression** (zstd) without external dependencies
-- You prefer **pure Python** for debuggability and extensibility
-- You want a **Uvicorn-like CLI** with a different concurrency model
+- **Shared caches.** Measure peak memory and check that concurrent writes are safe.
+- **Streaming.** [Check chunk delivery](/use-cases/streaming/) through your actual proxy.
+- **Embedding.** Run a [local server](../../deployment/embedded/) for the lifetime of a tool.
+- **Python deployments.** The base install uses h11 and milo-cli. Python 3.14 supplies zstd compression.
 
 ## When to Consider Alternatives
 
@@ -53,18 +49,15 @@ alongside memory use.
 
 ## Competitive Comparison
 
-| Capability | Pounce | Uvicorn | Hypercorn | Granian |
-|-----------|--------|---------|-----------|---------|
-| Free-threading | Native threads on 3.14t | Processes only | Processes only | Rust + processes |
-| HTTP/1.1 parser | Fast built-in parser + h11 | h11 or httptools (C) | h11 | Rust (hyper) |
-| Config thread-safety | Frozen dataclass | Mutable | Mutable | N/A (Rust) |
-| Thread-worker reload | Rolling restart on supported 3.14t deployments | Full restart | Full restart | N/A |
-| Thundering herd fix | AcceptDistributor | N/A | N/A | N/A |
-| Built-in metrics | Prometheus /metrics | No | No | No |
-| Lifecycle events API | Typed, public | Logging only | Logging only | N/A |
-| Rate limiting | Built-in (per-IP) | No | No | No |
-| Request queueing | Built-in (load shedding) | No | No | No |
-| Pure Python | Yes | Partial (uvloop/httptools) | Yes | No (Rust core) |
+Use the [recorded comparisons](../performance/) to choose a test for
+your own deployment. The December 2026 results used Pounce 0.11.0 source.
+
+| Question | Compare |
+| --- | --- |
+| Will shared workers save memory? | Peak RSS at the same request rate, including all worker processes |
+| How fast can pages arrive? | Uncapped throughput and trial ranges with identical connections |
+| Can clients keep up with a live feed? | Time to first event, gaps between events and page drops |
+| Can I switch without changing behavior? | [Response headers, startup resources and shutdown](../../tutorials/migrate-from-uvicorn/) |
 
 ## See Also
 

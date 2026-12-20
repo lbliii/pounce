@@ -16,7 +16,15 @@ category: reference
 pounce serve --app APP [OPTIONS]
 ```
 
-The `--app` argument is a Python module path with an attribute, e.g. `myapp:app`. The app factory pattern is also supported: `myapp:create_app()`.
+Use `--app myapp:app` to import `app` from `myapp.py`. For a factory,
+quote the parentheses so the shell passes them through.
+
+```bash
+pounce serve --app 'myapp:create_app()'
+```
+
+Pounce calls `create_app()` and serves the returned app. For the flags
+supported by your installation, run `pounce serve --help`.
 
 ## Options
 
@@ -24,11 +32,12 @@ The `--app` argument is a Python module path with an attribute, e.g. `myapp:app`
 
 | Flag | Default | Description |
 |------|---------|-------------|
+| `--config PATH` | Auto | Read [settings](/docs/configuration/) from a TOML file |
 | `--host TEXT` | `127.0.0.1` | Bind address |
 | `--port INT` | `8000` | Bind port |
 | `--uds PATH` | — | Unix domain socket path (mutually exclusive with `--host`/`--port`) |
 | `--workers INT` | `1` | Number of workers (0 = auto-detect from CPU cores) |
-| `--worker-mode TEXT` | `auto` | Worker execution model. With multiple workers, `auto` is sync threads on 3.14t and async processes on a GIL build; `workers=1` uses the direct async path. `subinterpreter` is explicit and always supervised. |
+| `--worker-mode TEXT` | `auto` | Worker execution model. With multiple workers, `auto` uses sync threads with the GIL disabled and async processes with it enabled. One automatic worker runs asynchronously. Explicit `subinterpreter` workers always use a supervisor. |
 | `--cpu-affinity` | `disabled` | Pin each worker to a CPU core (Linux only, reduces cache thrashing) |
 
 ::::{warning}
@@ -44,7 +53,9 @@ safe alternatives.
 |------|---------|-------------|
 | `--keep-alive-timeout FLOAT` | `5.0` | Keep-alive timeout (seconds) |
 | `--header-timeout FLOAT` | `10.0` | Max seconds to receive complete request headers (slowloris protection) |
-| `--request-timeout FLOAT` | `30.0` | Max seconds to receive a complete request body |
+| `--request-timeout FLOAT` | `30.0` | Seconds to wait for the next request body event |
+| `--write-timeout FLOAT` | `30.0` | Seconds to wait for a blocked response write |
+| `--startup-timeout FLOAT` | `30.0` | Seconds to wait for lifespan startup |
 | `--shutdown-timeout FLOAT` | `10.0` | Shutdown grace period per worker (seconds, parallel joins) |
 
 ::::{note}
@@ -77,6 +88,7 @@ The field set, types, and the `req_id` policy are a stability contract — see
 
 | Flag | Default | Description |
 |------|---------|-------------|
+| `--metrics` | Off | Enable the Prometheus endpoint (default `/metrics`) |
 | `--health-check-path TEXT` | — | Path for built-in health endpoint (e.g. `/health`). Disabled by default. |
 
 ### Features
@@ -85,6 +97,7 @@ The field set, types, and the `req_id` policy are a stability contract — see
 |------|---------|-------------|
 | `--no-compression` | — | Disable content-encoding (compression is enabled by default) |
 | `--server-timing` | `disabled` | Enable Server-Timing header |
+| `--no-http2` | Off | Disable HTTP/2 negotiation over TLS |
 | `--http3` | `disabled` | Enable HTTP/3 (QUIC/UDP). Requires `--ssl-certfile` and `--ssl-keyfile`. |
 | `--reload` | `disabled` | Watch files and restart on changes |
 | `--reload-include TEXT` | — | Extra file extensions to watch beyond the default set (comma-separated, e.g. `".rst,.scss"`) |
@@ -113,6 +126,8 @@ set.
 
 | Flag | Default | Description |
 |------|---------|-------------|
+| `--trusted-hosts TEXT` | Empty | Comma-separated addresses of [trusted proxies](/docs/deployment/security/). Only trust peers you control. |
+| `--debug` | Off | Show detailed error pages for local development only |
 | `--max-requests-per-connection INT` | `0` | Max requests per keep-alive connection (0 = unlimited) |
 
 ### Other
@@ -120,6 +135,8 @@ set.
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--root-path TEXT` | `""` | ASGI root_path for reverse proxies |
+| `--app-name`, `--app-tagline`, `--app-version` | Unset | Identify the app in the [startup banner](../display/) |
+| `--signage TEXT` | Auto | Choose `full`, `minimal` or `off` |
 
 ## Examples
 

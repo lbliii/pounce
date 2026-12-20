@@ -12,14 +12,20 @@ category: how-to
 
 ## Worker Modes
 
-Pounce automatically selects the worker mode based on the Python runtime:
+Start with the default, one async worker. Send representative traffic and
+record latency, errors and memory before increasing the count. If you set
+`--workers 4` and leave `--worker-mode auto`, the startup output depends
+on whether Python’s global interpreter lock (GIL) is enabled.
 
-| Runtime | Workers Are | Detection |
-|---------|-----------|-----------|
-| Python 3.14t (free-threading) | Threads | `sys._is_gil_enabled()` returns `False` |
-| Standard CPython (GIL) | Processes | `sys._is_gil_enabled()` returns `True` |
+| Runtime | Four automatic workers | Check before you switch |
+| --- | --- | --- |
+| GIL disabled (Python 3.14t) | Sync threads in one process | Synchronize writes to shared state |
+| GIL enabled | Async workers in forked processes | Open process-local clients after the fork |
 
-You don't need to configure this — the supervisor detects it at startup.
+Check `sys._is_gil_enabled()` with your application dependencies loaded.
+For isolated interpreters, select `--worker-mode subinterpreter` explicitly.
+Even one such worker uses a supervisor and needs an importable app path
+and compatible dependencies.
 
 ## Configuring Worker Count
 
@@ -36,7 +42,7 @@ pounce serve --app myapp:app --workers 4
 
 ### Single Worker (workers=1)
 
-The server skips the supervisor entirely and runs the worker on the thread that calls `Server.run()`. The CLI uses the main thread. This is the lowest-overhead mode — no supervisor thread, no health monitoring. Good for development and low-traffic services.
+In automatic mode, the worker runs on the thread that calls `Server.run()`. The CLI uses the main thread. There is no supervisor or worker health monitoring.
 
 A desktop GUI keeps its event loop on the main thread. Run this same path as one async worker from a background thread with `workers=1` and `worker_mode="async"`. That layout does not extend to multiple workers, process workers, or subinterpreter workers in the GUI process. See [[docs/deployment/embedding|Framework Embedding]].
 
@@ -54,9 +60,9 @@ The supervisor spawns N workers and monitors their health. Workers that crash ar
 flowchart LR
     subgraph ft ["Free-Threading (3.14t)"]
         direction TB
-        P1["1 Process"] --> T1["Thread 1\nevent loop"]
-        P1 --> T2["Thread 2\nevent loop"]
-        P1 --> TN["Thread N\nevent loop"]
+        P1["1 Process"] --> T1["Thread 1\nsync worker"]
+        P1 --> T2["Thread 2\nsync worker"]
+        P1 --> TN["Thread N\nsync worker"]
         T1 ~~~ Mem1["Shared Memory\nconfig, app, routes"]
         T2 ~~~ Mem1
         TN ~~~ Mem1
@@ -73,20 +79,17 @@ flowchart LR
 
 ## Thread Workers (Free-Threading)
 
-On Python 3.14t, each worker is a thread with its own asyncio event loop:
-
-- **Shared memory** — All workers see the same `ServerConfig`, app reference, and route tables
-- **No IPC** — Threads communicate through shared memory, not pipes
-- **Lower memory** — One copy of the application, not N copies
-- **SO_REUSEPORT** — Kernel distributes incoming connections across workers
+With the GIL disabled, automatic thread workers share the same `ServerConfig`,
+app and route tables. Keep caches read-only or synchronize updates. The
+default sync path can hand streaming work to an async pool. [Compare
+stream timing](../../about/performance/#pages-alongside-live-streams)
+before choosing a mode for long-lived connections.
 
 ## Process Workers (GIL)
 
-On GIL builds, each worker is a separate process:
-
-- **Isolated memory** — Each process has its own copy of everything
-- **Fork-based** — The already-imported app and completed main lifespan startup are inherited
-- **Higher memory** — N copies of the application
+After the fork, processes inherit the imported app and completed main
+lifespan startup. They can share read-only pages, but subsequent changes
+to Python objects stay in the process that made them.
 
 :::{warning}
 The state inherited by process workers must be fork-safe. Do not start
@@ -105,22 +108,14 @@ Create or replace process-local resources in `pounce.worker.startup`, which
 runs separately inside every worker before it accepts requests. Set
 `worker_startup_failure="shutdown"` when that initialization must succeed
 before readiness. If the app cannot satisfy this pre-fork contract, use
-`--workers 1` or deploy on Python 3.14t, where automatic multi-worker mode uses
-threads instead of forked processes.
+`--workers 1` or evaluate thread workers on Python 3.14t with the GIL disabled.
 
 ## Tuning Guidelines
 
-| Workload | Recommended Workers |
-|----------|-------------------|
-| CPU-bound (computation) | `os.cpu_count()` (workers=0) |
-| I/O-bound (database, network) | `os.cpu_count() * 2` |
-| Development | `1` (single worker) |
-| Desktop GUI | one async worker (`worker_mode="async"`), GUI on the main thread |
-| Mixed | `os.cpu_count()` (start here, tune) |
-
-:::{tip}
-Start with `--workers 0` (auto-detect) and monitor. Adjust based on actual CPU utilization and latency metrics.
-:::
+- **CPU-heavy requests.** Try `--workers 0` if the host’s CPU count matches your allocation. Check CPU use and tail latency against the single-worker run.
+- **Database and network requests.** Watch connection pool limits and queue times as you increase concurrency. Each process can open its own pool.
+- **Mixed traffic.** Measure first-event delay and missed requests alongside page latency. Keep the number of open streams constant across runs.
+- **Desktop GUI.** Keep the GUI on the main thread and use one background async worker (`worker_mode="async"`).
 
 ## Health Monitoring
 

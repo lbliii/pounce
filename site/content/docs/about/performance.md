@@ -10,7 +10,16 @@ keywords: [performance, benchmarks, streaming, compression, zstd]
 category: explanation
 ---
 
+The December 15, 2026 trials used the same [Pounce source](https://github.com/lbliii/pounce/tree/36e0e9288465c2664aa1c124c47f7fb609a2b6d2)
+(version 0.11.0). Use the Linux results for latency at a fixed load and
+the Mac results for saturation and streaming. Neither predicts the capacity
+of an app that queries a database.
+
 ## Serving a forum page on Linux
+
+Linux ran Python 3.14.4 or free-threaded 3.14.11 with Uvicorn 0.57.0
+and Hypercorn. The artifacts record Hypercorn’s usage text in place of
+its version. Granian 2.8.10 ran only on standard Python.
 
 At 1,000 scheduled requests per second on Python 3.14t, Pounce used the
 least memory and had the lowest median p99. **The memory difference was
@@ -48,6 +57,10 @@ shared pages more than once. The fixed rate measures latency at a chosen load.
 
 ## Throughput on a shared Mac
 
+The Mac trials used Python 3.14.8, Uvicorn 0.57.0, Hypercorn 0.18.0 and
+Granian 2.8.10. Uvicorn ran with asyncio and h11 0.16.0 or with uvloop
+0.24.0 and httptools 0.9.0.
+
 With four workers and 32 connections on Python 3.14t, Pounce sync used the
 least memory and ranked fourth of six configurations by median throughput.
 Both Uvicorn configurations and Granian served more pages per second.
@@ -66,8 +79,7 @@ In these [forum trials](https://github.com/lbliii/pounce/blob/main/benchmarks/ar
 the client sent the next request as soon as the previous one finished.
 The client and server shared a busy Apple M6 running macOS 27.2.1.
 Each of three trials used a fresh server with a one-second HTTP warmup
-and three seconds of traffic. The Apple and Linux tests used the same
-Pounce source and different load patterns.
+and three seconds of traffic. The two load patterns answer different questions. Linux held the request rate fixed. On the Mac, each connection sent requests as fast as the server answered them.
 
 At a target of 10,000 forum requests per second, Pounce completed
 9,994 per second on free-threaded Python and 7,485 on stock Python.
@@ -111,22 +123,17 @@ latency, which only covers requests that received responses.
 
 ## The Fast Path
 
-Pounce's sync workers use a built-in HTTP/1.1 parser optimized for the common
-request-head path. Local benchmark snapshots have measured it around **~3 us per
-request** versus h11 around **~22 us** on the same parser microbenchmark, but
-public performance claims should include the command, hardware, Python
-build, workload, and variance. This isn't a C extension; it's pure Python using
-direct `bytes.find()` operations on a `memoryview` buffer.
+Sync workers scan the HTTP/1.1 request head in Python with `bytes.find()`.
+A parser microbenchmark isolates that work. The tables above also include
+the application, scheduling and network I/O.
 
 The fast parser has explicit tests for:
 - Method token validation
-- Header size limit (16 KB, matching nginx default)
+- Header size limit (16 KB)
 - Null byte and control character injection detection
 - Duplicate Content-Length rejection (request smuggling vector)
 - Content-Length + Transfer-Encoding conflict detection (RFC 7230 section 3.3.3)
 - Negative or non-numeric Content-Length rejection
-
-On free-threaded Python, sync workers handle simple request/response at full thread parallelism. When a response requires streaming or WebSocket, the worker hands off to a dedicated async pool — asyncio overhead is only paid when needed.
 
 ## Streaming-First Design
 
@@ -153,7 +160,7 @@ Pounce negotiates content-encoding automatically via `Accept-Encoding`:
 | gzip | `zlib` (stdlib) | Medium | Universal browser support |
 | identity | — | Fallback | No compression |
 
-Zstd provides better compression ratios than gzip at lower CPU cost — and in Python 3.14, it's in the standard library.
+Compare compressed size and CPU cost with your response bodies.
 
 Compression is skipped for:
 - Responses smaller than `compression_min_size` (default: 500 bytes)
@@ -175,7 +182,7 @@ This appears directly in browser DevTools (Network tab → Timing), enabling zer
 - **Backpressure** — Per-worker connection limits prevent overload
 - **Keep-alive** — Configurable timeout (default: 5s) to reuse TCP connections
 - **SO_REUSEPORT** — Kernel-level load balancing across workers
-- **Graceful shutdown** — In-flight requests complete before workers exit
+- **Graceful shutdown** — Workers give active requests time to finish within the shutdown deadline
 
 ## HTTP Parsing
 
@@ -198,7 +205,7 @@ No-op on non-Linux platforms or when `sched_setaffinity` fails (e.g. restricted 
 
 On macOS and Windows, where `SO_REUSEPORT` is unavailable, multi-worker servers suffer from thundering herd: all workers wake on every new connection, only one wins.
 
-Pounce solves this with the AcceptDistributor — a single thread that calls `accept()` and distributes connections via per-worker queues. Fair distribution, zero contention.
+Pounce solves this with the AcceptDistributor — a single thread that calls `accept()` and distributes connections via per-worker queues. Measure queueing under your own connection pattern.
 
 This activates automatically when running multi-worker thread mode with a shared socket. On Linux with `SO_REUSEPORT`, the kernel handles distribution natively.
 
@@ -231,7 +238,7 @@ reports p50, p99, and p999 alongside the existing RSS/CPU time series:
 python benchmarks/run_benchmark.py --workload chirp --duration 120 --repeat 3 \
   --workers 4 --connections 4 --rate 1000 \
   --servers pounce,uvicorn,hypercorn,granian \
-  --artifact-output benchmarks/artifacts/<date>/chirp-sustained.json
+  --artifact-output artifacts/chirp-sustained.json
 ```
 
 The weekly/manual/release benchmark workflow runs this shape on Python 3.14

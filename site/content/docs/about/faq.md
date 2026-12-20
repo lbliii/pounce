@@ -14,11 +14,14 @@ category: explanation
 
 ### What is Pounce?
 
-Pounce is a free-threading-native ASGI server for Python 3.14t. It serves ASGI applications using real OS threads sharing a single interpreter, rather than the traditional fork-based model.
+Pounce is a Python ASGI server. [Point it at your app](../../get-started/)
+to serve HTTP requests locally.
 
 ### Does Pounce work on standard (GIL) Python?
 
-Yes. On GIL builds, Pounce automatically uses processes instead of threads. The API and configuration are identical — the supervisor detects the runtime via `sys._is_gil_enabled()` and adapts.
+Yes. The default is one async worker. With multiple workers in automatic
+mode, Pounce uses processes when the GIL is enabled and threads when it
+is disabled.
 
 ### What Python version do I need?
 
@@ -41,15 +44,8 @@ Yes. Pounce serves any standard ASGI application. If your framework produces a v
 
 ### Can I use Pounce as a drop-in replacement for Uvicorn?
 
-For most use cases, yes. The CLI syntax is similar:
-
-```bash
-# Uvicorn
-uvicorn myapp:app --host 0.0.0.0 --port 8000 --workers 4
-
-# Pounce
-pounce serve --app myapp:app --host 0.0.0.0 --port 8000 --workers 4
-```
+Keep the app’s import path. Check worker startup, proxy headers and optional
+protocols before you switch.
 
 See [[docs/tutorials/migrate-from-uvicorn|Migrate from Uvicorn]] for details.
 
@@ -61,7 +57,7 @@ Yes. Pounce sends `lifespan.startup` and `lifespan.shutdown` events per the ASGI
 
 ### Why threads instead of processes?
 
-On Python 3.14t, the GIL is removed. Threads can execute Python code in true parallel. Threads sharing one interpreter means:
+Python 3.14t can run with the GIL disabled. Threads can execute Python code in true parallel. Threads sharing one interpreter means:
 
 - **One copy of the app** — not N copies
 - **Shared frozen configuration** — one `ServerConfig` object, with
@@ -70,7 +66,7 @@ On Python 3.14t, the GIL is removed. Threads can execute Python code in true par
 
 ### What's the overhead of Pounce vs raw asyncio?
 
-Minimal. The request pipeline is: parse → scope → app → serialize → write. The ASGI bridge is per-request with no shared mutable state. The dominant cost is your application, not the server.
+Pounce parses the request, builds the ASGI scope, calls your app and writes the response. To isolate server overhead, compare a fixed response with a real route under [the same load](../performance/).
 
 ### How does compression work?
 

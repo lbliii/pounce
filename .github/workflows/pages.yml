@@ -38,7 +38,7 @@ jobs:
         run: |
           fura="$RUNNER_TEMP/publisher/bin/fura"
           "$fura" --app-root site check --content-only --warnings-as-errors
-          "$fura" --app-root site export --fresh --base-path /pounce --base-url https://lbliii.github.io/pounce
+          "$fura" --app-root site build --full --base-path /pounce --base-url https://lbliii.github.io/pounce
           touch site/public/.nojekyll
 
       - name: Verify and stage Pages
