@@ -391,7 +391,7 @@ body.fura-root[data-fura-presentation] {
   }
   & .terminal {
     min-width: 0;
-    padding: clamp(16px, 3vw, 36px);
+    padding: clamp(12px, 3vw, 36px);
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 8px;
@@ -415,6 +415,9 @@ body.fura-root[data-fura-presentation] {
     gap: 6px;
   }
   & .command-label button {
+    min-width: 56px;
+    min-height: 44px;
+    justify-content: center;
     display: flex;
     align-items: center;
     gap: 5px;
@@ -422,7 +425,7 @@ body.fura-root[data-fura-presentation] {
     font: 600 14px/2 var(--sans);
   }
   & .terminal pre {
-    margin-block: 12px;
+    margin-block: 4px 12px;
     font: 500 clamp(12px, 1.3vw, 18px)/1.65 var(--mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
