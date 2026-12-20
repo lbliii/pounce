@@ -112,6 +112,8 @@ readiness and [shutdown with an open request](/docs/deployment/lifecycle/).
 Compare errors and latency under the same load. Use `--server-timing`
 for a breakdown of time spent inside Pounce.
 
+Before adding workers, [check the database connection budget during a rolling update](../../deployment/workers/#how-many-database-connections-can-the-workers-open). An extra replica can exhaust a pool budget that looked comfortable in the two-port test.
+
 ## When to keep Uvicorn
 
 Keep Uvicorn if it already meets your latency and memory targets and your
