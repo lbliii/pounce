@@ -112,6 +112,18 @@ readiness and [shutdown with an open request](/docs/deployment/lifecycle/).
 Compare errors and latency under the same load. Use `--server-timing`
 for a breakdown of time spent inside Pounce.
 
+## When to keep Uvicorn
+
+Keep Uvicorn if it already meets your latency and memory targets and your
+app gains little from sharing data. In the [Linux comparison](/docs/about/performance/),
+Uvicorn had lower p99 latency on the simple hello route. On a forum page,
+Pounce used less memory and the p99 ranges overlapped. Both results depend
+on the workload and the Python build.
+
+For an app with a large read-only table, [test which workers share the object](https://lbliii.github.io/lbliii/posts/pounce-free-threading-asgi-server/)
+before measuring memory under load. Check the GIL in the serving process,
+after the application imports its dependencies.
+
 ## Verify Migration
 
 Before switching traffic, confirm that your health probe, redirects,
