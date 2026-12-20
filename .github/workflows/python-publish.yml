@@ -63,7 +63,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/stack"
           runner="$RUNNER_TEMP/stack/bin/python"
-          "$runner" -m pip install dist/*.whl bengal-chirp==0.14.0 plume-pages==0.1.0 kida-templates==0.15.0
+          "$runner" -m pip install dist/*.whl bengal-chirp==0.15.3 plume-pages==0.4.0 kida-templates==0.16.1
           "$runner" -m pip check
           "$runner" -m benchmarks.stack_profile --artifact-output stack.json
 

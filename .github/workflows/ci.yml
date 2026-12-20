@@ -23,7 +23,7 @@ jobs:
         env:
           PYTHON_GIL: "0"
         run: |
-          uv run --isolated --no-project --with . --with bengal-chirp==0.14.0 --with plume-pages==0.1.0 --with kida-templates==0.15.0 python -m benchmarks.stack_profile --artifact-output stack.json
+          uv run --isolated --no-project --with . --with bengal-chirp==0.15.3 --with plume-pages==0.4.0 --with kida-templates==0.16.1 python -m benchmarks.stack_profile --artifact-output stack.json
       - uses: actions/upload-artifact@v7
         with:
           name: stack-profile

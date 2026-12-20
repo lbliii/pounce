@@ -85,7 +85,12 @@ catalog:
     icon: cube
   - id: api
 
-mounts: mounts.yaml
+mounts:
+- id: pounce
+  label: Pounce
+  content_root: content
+  default: true
+  extensions: [.md]
 
 # Explicit slugs keep the product layout in frozen catalogs.
 overrides:
