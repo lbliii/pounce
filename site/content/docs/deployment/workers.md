@@ -131,3 +131,18 @@ The supervisor runs a health-check loop for multi-worker mode:
 - [[docs/deployment/embedding|Framework Embedding]] — Launcher and initialization contracts
 - [[docs/about/architecture|Architecture]] — Supervisor design
 - [[docs/deployment/production|Production]] — Full production setup
+
+## How many Uvicorn or Pounce workers do I need?
+
+Start with one worker and the actual application imports. Record throughput,
+tail latency, errors and memory at a fixed request rate. Repeat with two
+workers and the same payloads. Stop increasing the count when latency no
+longer improves or the service runs out of headroom.
+
+[Uvicorn starts separate processes](https://uvicorn.dev/deployment/).
+A module-level lookup table can be initialized in each one. With Pounce
+thread workers, an immutable table initialized once at import can be shared.
+A table built separately in every startup hook can still be duplicated.
+Use a shared store for changing state that must agree across hosts.
+
+[Inspect the process and cache markers in a local test](https://lbliii.github.io/lbliii/posts/pounce-free-threading-asgi-server/).

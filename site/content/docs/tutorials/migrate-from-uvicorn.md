@@ -1,6 +1,7 @@
 ---
-title: Migrate from Uvicorn
-description: Compare a read-only route, map server flags and rehearse a switch.
+title: "Migrate from Uvicorn to Pounce with the same ASGI app"
+nav_title: "Migrate from Uvicorn"
+description: "Compare a read-only route on two ports, map Uvicorn flags to Pounce and rehearse a rollback on Python 3.14+."
 draft: false
 weight: 10
 lang: en
@@ -38,6 +39,21 @@ path your application serves.
 curl -i http://127.0.0.1:8000/
 curl -i http://127.0.0.1:8001/
 ```
+
+For a JSON health route, the two responses could look like this.
+
+| Check | Uvicorn on 8000 | Pounce on 8001 |
+| --- | --- | --- |
+| Status | 200 | 200 |
+| Content type | application/json | application/json |
+| Body | `{"ok":true}` | `{"ok":true}` |
+
+If they differ, leave traffic on 8000 and stop the test process on 8001
+with Ctrl+C. To restore the original process if you stopped it, run
+`uvicorn myapp:app --port 8000` with your previous flags. If your service
+depends on Uvicorn's process isolation, keep that deployment until you
+have compared [worker behavior](/docs/deployment/workers/) and
+[measurements under load](/docs/about/performance/).
 
 Compare status, content type and body. Request IDs and dates can differ.
 Check redirects and error responses too.
