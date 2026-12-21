@@ -1,6 +1,6 @@
 ---
-title: HTTP/1.1
-description: HTTP/1.1 protocol handling via h11 and built-in fast parser
+title: "How Pounce parses HTTP/1.1 requests"
+description: "Compare the h11 path with the built-in parser and check which implementation handles an incoming request."
 draft: false
 weight: 10
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [http, h11, protocol]
 keywords: [http, http1, h11, keep-alive, chunked]
 category: reference
+nav_title: "HTTP/1.1"
 ---
 
 ## Overview

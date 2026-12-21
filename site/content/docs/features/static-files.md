@@ -1,10 +1,11 @@
 ---
-title: Static File Serving
-description: Chunked file serving with pre-compression and ETags
+title: "Serve static files and ETags with Pounce"
+description: "Configure file delivery and see how precompressed assets and conditional requests affect the response."
 weight: 1
+nav_title: "Static File Serving"
 ---
 
-# Static File Serving
+# Serve static files and ETags with Pounce
 
 Pounce provides **high-performance static file serving** with pre-compressed file support, ETags, range requests, and automatic content negotiation.
 

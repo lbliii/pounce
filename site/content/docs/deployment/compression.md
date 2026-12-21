@@ -1,6 +1,6 @@
 ---
-title: Compression
-description: Zstd and gzip content-encoding with zero external dependencies
+title: "Configure gzip and Zstandard responses in Pounce"
+description: "Check how content encoding is selected when an HTTP client advertises compression support."
 draft: false
 weight: 20
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [compression, zstd, gzip, encoding]
 keywords: [compression, zstd, gzip, content-encoding, pep784, accept-encoding]
 category: how-to
+nav_title: "Compression"
 ---
 
 ## Overview

@@ -1,6 +1,6 @@
 ---
-title: Tutorials
-description: Try Pounce with a local app, a second server or a streaming response.
+title: "Pounce tutorials for testing an ASGI app locally"
+description: "Run the same app on a second server or test whether a streaming response reaches the client in chunks."
 draft: false
 weight: 80
 lang: en
@@ -12,6 +12,7 @@ icon: book-open
 
 cascade:
   type: doc
+nav_title: "Tutorials"
 ---
 
 - [Start with one file](/docs/get-started/quickstart/) and change a greeting while the server runs.

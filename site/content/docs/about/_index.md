@@ -1,6 +1,6 @@
 ---
-title: About
-description: Choose a server, interpret measurements and understand what workers share.
+title: "How Pounce runs Python ASGI applications"
+description: "Compare server models, interpret performance measurements and see which resources workers share."
 draft: false
 weight: 20
 lang: en
@@ -12,6 +12,7 @@ icon: info
 
 cascade:
   type: doc
+nav_title: "About"
 ---
 
 - [When to use Pounce](./comparison/) explains which workloads to test before switching.

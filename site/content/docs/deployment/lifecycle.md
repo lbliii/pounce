@@ -1,6 +1,6 @@
 ---
-title: Server Lifecycle
-description: Graceful reload and shutdown with connection draining
+title: "Reload and shut down Pounce without dropping active work"
+description: "Follow connection draining during a graceful reload or shutdown and check when a worker can exit."
 draft: false
 weight: 60
 lang: en
@@ -8,9 +8,10 @@ type: doc
 tags: [deployment, reload, shutdown, rolling-reload]
 keywords: [graceful reload, graceful shutdown, SIGHUP, SIGTERM, connection draining]
 category: how-to
+nav_title: "Server Lifecycle"
 ---
 
-# Server Lifecycle
+# Reload and shut down Pounce without dropping active work
 
 Pounce handles **SIGHUP** for graceful reload on supported multi-worker paths
 and **SIGTERM** / **SIGINT** for graceful shutdown. Both paths use connection

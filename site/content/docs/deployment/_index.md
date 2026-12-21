@@ -1,6 +1,6 @@
 ---
-title: Deployment
-description: Workers, compression, security, and production configuration
+title: "Deploy a Python ASGI application with Pounce"
+description: "Choose a worker model, configure a proxy and plan for shutdown, monitoring and production traffic."
 draft: false
 weight: 50
 lang: en
@@ -12,6 +12,7 @@ icon: server
 
 cascade:
   type: doc
+nav_title: "Deployment"
 ---
 
 [Start behind a proxy](./production/), [check which forwarded headers to trust](./security/)

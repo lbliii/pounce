@@ -1,6 +1,6 @@
 ---
-title: Protocols
-description: HTTP/1.1, HTTP/2, and WebSocket protocol handling
+title: "HTTP and WebSocket protocol support in Pounce"
+description: "Find the requirements and implementation notes for each HTTP version and WebSocket connections."
 draft: false
 weight: 30
 lang: en
@@ -12,6 +12,7 @@ icon: globe
 
 cascade:
   type: doc
+nav_title: "Protocols"
 ---
 
 Pounce supports multiple protocols through a modular handler system. The core ships with HTTP/1.1 via h11. HTTP/2, HTTP/3, and WebSocket are optional extras with protocol-specific support boundaries.

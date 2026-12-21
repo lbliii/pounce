@@ -1,10 +1,11 @@
 ---
-title: Display & Signage
-description: Application banner, startup display, and signage modes
+title: "Customize the Pounce startup banner"
+description: "Choose what appears in the terminal when the server starts and adjust the startup display mode."
 weight: 4
+nav_title: "Display & Signage"
 ---
 
-# Display & Signage
+# Customize the Pounce startup banner
 
 Pounce can show an optional application banner at startup with your app's name, version, and tagline. Controlled via `DisplayConfig`.
 

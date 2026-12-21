@@ -1,5 +1,5 @@
 ---
-title: When to Use Pounce
+title: "When to choose Pounce for an ASGI application"
 description: When Pounce fits, how it differs from process-based ASGI servers, and when to consider alternatives
 draft: false
 weight: 40
@@ -8,9 +8,10 @@ type: doc
 tags: [architecture, deployment]
 keywords: [python asgi server, uvicorn alternative, architecture, deployment, free-threading]
 category: explanation
+nav_title: "When to Use Pounce"
 ---
 
-# When to Use Pounce
+# When to choose Pounce for an ASGI application
 
 If you want workers to share a large read-only cache, test Pounce on
 free-threaded Python. For a service that streams updates, measure what

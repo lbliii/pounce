@@ -1,6 +1,6 @@
 ---
-title: Railway
-description: Deploying Pounce on Railway public networking
+title: "Deploy a Pounce ASGI app on Railway"
+description: "Configure the process start command, listen address and port so Railway can reach the server."
 draft: false
 weight: 35
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [railway, deployment, production, health-checks]
 keywords: [railway, port, health-check, platform-tls, lb-sonic, chirp]
 category: how-to
+nav_title: "Railway"
 ---
 
 Railway public networking expects the web process to listen on the

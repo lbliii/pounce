@@ -1,6 +1,6 @@
 ---
-title: WebSocket
-description: Optional WebSocket support via wsproto
+title: "Serve ASGI WebSockets with Pounce and wsproto"
+description: "Find the optional WebSocket dependency and follow the steps for accepting a connection."
 draft: false
 weight: 30
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [websocket, wsproto, protocol, realtime]
 keywords: [websocket, wsproto, ws, realtime, bidirectional, h2]
 category: reference
+nav_title: "WebSocket"
 ---
 
 ## Overview

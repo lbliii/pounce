@@ -1,6 +1,6 @@
 ---
-title: ASGI Bridge
-description: How Pounce translates protocol events to the ASGI interface
+title: "How Pounce translates HTTP events into ASGI messages"
+description: "Follow the scope, receive and send calls between a protocol handler and a Python application."
 draft: false
 weight: 10
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [asgi, bridge, internals]
 keywords: [asgi, bridge, scope, receive, send, lifecycle]
 category: explanation
+nav_title: "ASGI Bridge"
 ---
 
 ## Overview

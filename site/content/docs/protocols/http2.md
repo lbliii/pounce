@@ -1,6 +1,6 @@
 ---
-title: HTTP/2
-description: HTTP/2 support via h2 — stream multiplexing, header compression, priority signals
+title: "HTTP/2 streams and header compression in Pounce"
+description: "See how the h2 integration handles multiplexed streams and compressed headers on a connection."
 draft: false
 weight: 20
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [http2, h2, protocol, multiplexing]
 keywords: [http2, h2, multiplexing, hpack, priority, streams]
 category: reference
+nav_title: "HTTP/2"
 ---
 
 ## Overview

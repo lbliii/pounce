@@ -1,6 +1,6 @@
 ---
-title: Observability
-description: Health checks, request tracing, Prometheus metrics, OpenTelemetry, and Sentry
+title: "Monitor a Pounce server with health checks and metrics"
+description: "Find health checks, request tracing and the integration points for Prometheus, OpenTelemetry and Sentry."
 draft: false
 weight: 50
 lang: en
@@ -8,9 +8,10 @@ type: doc
 tags: [observability, health-check, metrics, tracing, opentelemetry, sentry, introspection]
 keywords: [health-check, prometheus, metrics, request-id, tracing, opentelemetry, sentry, monitoring, introspection]
 category: how-to
+nav_title: "Observability"
 ---
 
-# Observability
+# Monitor a Pounce server with health checks and metrics
 
 Pounce provides six observability layers: health checks, request IDs, Prometheus metrics, OpenTelemetry tracing, Sentry error tracking, and the opt-in `/_pounce/info` introspection endpoint.
 

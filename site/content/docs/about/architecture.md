@@ -1,6 +1,6 @@
 ---
-title: Architecture
-description: How Pounce's server, supervisor, and worker layers fit together
+title: "How the Pounce supervisor manages ASGI workers"
+description: "Follow the server, supervisor and worker layers to understand where connections are accepted and requests run."
 draft: false
 weight: 10
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [architecture, internals, design]
 keywords: [architecture, server, supervisor, worker, asgi, pipeline]
 category: explanation
+nav_title: "Architecture"
 ---
 
 ## Overview

@@ -1,6 +1,6 @@
 ---
-title: Troubleshooting
-description: Common issues and solutions
+title: "Troubleshoot Pounce startup and runtime errors"
+description: "Start with a missing pounce command, a server that will not start or a running application that responds slowly."
 draft: false
 weight: 90
 lang: en
@@ -9,7 +9,16 @@ tags: [troubleshooting, debugging, errors]
 keywords: [troubleshooting, debugging, errors, common issues, solutions]
 category: reference
 icon: alert-triangle
+nav_title: "Troubleshooting"
 ---
+
+If your shell says `pounce: command not found`, try the same interpreter you used to install the package.
+
+```bash
+python -m pounce --help
+```
+
+If that prints help, check the scripts directory on your `PATH`. If Python cannot find the module, [install bengal-pounce in the active environment](../get-started/installation/). If the server starts but the client receives every chunk together, [test streaming on a direct connection](/use-cases/streaming/).
 
 ## Installation Issues
 

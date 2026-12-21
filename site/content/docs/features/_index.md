@@ -1,10 +1,11 @@
 ---
-title: Features
-description: Built-in features beyond core protocol support
+title: "Pounce server features beyond HTTP handling"
+description: "Explore the capabilities an application can use directly from the server, including static file delivery."
 weight: 30
+nav_title: "Features"
 ---
 
-# Features
+# Pounce server features beyond HTTP handling
 
 Built-in capabilities that ship with pounce -- no external dependencies required (except where noted).
 

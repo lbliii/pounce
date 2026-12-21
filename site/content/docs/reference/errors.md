@@ -1,6 +1,6 @@
 ---
-title: Error Reference
-description: Pounce error hierarchy and common error messages
+title: "Pounce exceptions and server error messages"
+description: "Match an error to its exception type before changing an application or server setting."
 draft: false
 weight: 20
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [errors, exceptions, reference]
 keywords: [errors, exceptions, validation, configuration, runtime]
 category: reference
+nav_title: "Error Reference"
 ---
 
 ## Error Hierarchy

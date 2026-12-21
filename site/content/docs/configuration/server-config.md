@@ -1,6 +1,6 @@
 ---
-title: ServerConfig
-description: The frozen dataclass that controls all server behavior
+title: "Pounce ServerConfig fields and defaults"
+description: "Look up the Python dataclass that sets server behavior when you start Pounce from code."
 draft: false
 weight: 10
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [configuration, serverconfig, dataclass]
 keywords: [serverconfig, configuration, frozen, dataclass, settings]
 category: reference
+nav_title: "ServerConfig"
 ---
 
 ## Overview

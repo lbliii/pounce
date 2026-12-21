@@ -1,6 +1,6 @@
 ---
-title: HTTP/3
-description: QUIC/UDP HTTP serving through the optional bengal-zoomies transport
+title: "HTTP/3 over QUIC in Pounce with Zoomies"
+description: "Check the optional transport requirements and UDP setup for serving an ASGI application over HTTP/3."
 draft: false
 weight: 23
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [protocols, http3, quic, tls]
 keywords: [http3, quic, udp, qpack, zero-rtt, tls]
 category: reference
+nav_title: "HTTP/3"
 ---
 
 HTTP/3 support is optional and uses the pure-Python `bengal-zoomies` QUIC stack.

@@ -1,6 +1,6 @@
 ---
-title: Backpressure
-description: Rate limiting and request queueing for load protection
+title: "Limit requests and queue work under load in Pounce"
+description: "See how rate limits and request queues affect an ASGI server when traffic exceeds capacity."
 draft: false
 weight: 90
 lang: en
@@ -8,9 +8,10 @@ type: doc
 tags: [deployment, rate-limiting, queueing, backpressure]
 keywords: [rate limiting, request queueing, token bucket, load shedding, 429, 503]
 category: how-to
+nav_title: "Backpressure"
 ---
 
-# Backpressure
+# Limit requests and queue work under load in Pounce
 
 Pounce provides two complementary load protection mechanisms: **rate limiting** (per-client) and **request queueing** (per-worker load shedding). Use both together for comprehensive protection.
 
