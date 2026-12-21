@@ -56,6 +56,28 @@ Set the extra replicas to one in the [worker and database pool calculator](https
 
 For Pounce threads, count the pools your app actually creates. A single pool designed for concurrent use by those threads counts once per replica. A pool created in each worker’s startup hook counts once per worker. Check the driver’s thread and event-loop requirements before sharing a client. [Inspect process and cache markers](https://lbliii.github.io/lbliii/posts/pounce-free-threading-asgi-server/) to see which workers share a process.
 
+### Can three workers fit without raising the database limit?
+
+Keep the three workers. Change where the pool lives. With the GIL disabled
+on Python 3.14t, Pounce can run the three workers as threads in one process.
+That gives an application with a thread-safe pool the option of creating
+it once per replica.
+
+| Layout at ten slots per pool | Two replicas | During the rollout |
+|---|---|---|
+| One pool in each worker | 6 pools, 60 slots | 9 pools, 90 slots |
+| One shared pool in each replica | 2 pools, 20 slots | 3 pools, 30 slots |
+
+[Start the extra replica](https://lbliii.github.io/lbliii/asgi-worker-calculator/#compare).
+The first layout crosses the 80-slot budget. The second fits, but now three
+workers compete for the same ten slots inside each replica. Measure pool
+waits before adopting it.
+
+Pounce does no pooling for you. An async client tied to one event loop
+can be a reason to keep separate pools and reduce their sizes instead.
+Three independent pools of eight slots per replica also fit here
+(`3 × 3 × 8 = 72`).
+
 ### Compare one worker with two
 
 For this example, two is the highest count worth testing. Use your normal request mix and the same instance size. Warm up the app before measuring each run.
