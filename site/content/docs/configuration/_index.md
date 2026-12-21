@@ -1,6 +1,6 @@
 ---
-title: Configuration
-description: Set a port for one run or save defaults for the project.
+title: "Configure the Pounce ASGI server"
+description: "Change the port for a single run, save project defaults or find a setting in the Python configuration API."
 draft: false
 weight: 40
 lang: en
@@ -12,6 +12,7 @@ icon: sliders
 
 cascade:
   type: doc
+nav_title: "Configuration"
 ---
 
 ## Try a setting

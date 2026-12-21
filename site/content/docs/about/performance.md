@@ -1,5 +1,5 @@
 ---
-title: Performance
+title: "Compare Pounce, Uvicorn, Hypercorn and Granian performance"
 description: Compare Pounce, Uvicorn, Hypercorn and Granian on forum traffic, memory use and live streams
 draft: false
 weight: 20
@@ -8,6 +8,7 @@ type: doc
 tags: [performance, streaming]
 keywords: [performance, benchmarks, streaming, compression, zstd]
 category: explanation
+nav_title: "Performance"
 ---
 
 The December 15, 2026 trials used the same [Pounce source](https://github.com/lbliii/pounce/tree/36e0e9288465c2664aa1c124c47f7fb609a2b6d2)

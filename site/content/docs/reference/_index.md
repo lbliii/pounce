@@ -1,6 +1,6 @@
 ---
-title: Reference
-description: Find a command, Python function, configuration field or exception.
+title: "Pounce CLI and Python API reference"
+description: "Look up a server command, Python function, configuration field or exception by name."
 draft: false
 weight: 70
 lang: en
@@ -12,6 +12,7 @@ icon: file-text
 
 cascade:
   type: doc
+nav_title: "Reference"
 ---
 
 ## Commands and settings

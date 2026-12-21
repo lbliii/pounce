@@ -1,5 +1,5 @@
 ---
-title: Installation
+title: "Install bengal-pounce and optional protocol extras"
 description: Set up Python, install Pounce with pip or uv and add optional protocols.
 draft: false
 weight: 20
@@ -8,6 +8,7 @@ type: doc
 tags: [installation, setup]
 keywords: [install, pip, uv, extras, h2, websocket, tls]
 category: onboarding
+nav_title: "Installation"
 ---
 
 ## Prerequisites

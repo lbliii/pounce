@@ -1,6 +1,6 @@
 ---
-title: Security
-description: Built-in security features for production deployments
+title: "Review Pounce proxy trust and request limits"
+description: "Check production settings for forwarded headers and incoming requests before exposing an application."
 draft: false
 weight: 40
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [security, proxy, headers, hardening]
 keywords: [security, proxy-headers, crlf, request-smuggling, slowloris, trusted-hosts, x-forwarded-for]
 category: explanation
+nav_title: "Security"
 ---
 
 ## Overview

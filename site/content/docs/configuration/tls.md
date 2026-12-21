@@ -1,6 +1,6 @@
 ---
-title: TLS
-description: Setting up TLS termination for HTTPS and HTTP/2
+title: "Configure TLS for HTTPS and HTTP/2 with Pounce"
+description: "Set the certificate and key for a server that terminates TLS and check the HTTP/2 setup."
 draft: false
 weight: 30
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [tls, ssl, https, security]
 keywords: [tls, ssl, https, certificate, alpn, http2]
 category: how-to
+nav_title: "TLS"
 ---
 
 ## Overview

@@ -1,6 +1,6 @@
 ---
-title: Embedded Server
-description: In-process ready signal and stop for one async worker
+title: "Embed a Pounce ASGI server in a Python application"
+description: "Start one async worker in the current process, wait for readiness and stop it from the host application."
 draft: false
 weight: 38
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [deployment, embedded, desktop, lifecycle]
 keywords: [embedded, EmbeddedServer, ready, stop, PyInstaller]
 category: guide
+nav_title: "Embedded Server"
 ---
 
 `pounce.embedded` runs one async worker inside the current process. Use it from

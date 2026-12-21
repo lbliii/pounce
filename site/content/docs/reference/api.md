@@ -1,6 +1,6 @@
 ---
-title: API Reference
-description: Public API for the pounce package
+title: "Pounce Python API for running an ASGI server"
+description: "Find the public entry points and argument signatures for starting a server from Python."
 draft: false
 weight: 10
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [api, reference, types]
 keywords: [api, run, serverconfig, asgiapp, scope, receive, send]
 category: reference
+nav_title: "API Reference"
 ---
 
 ## Public API

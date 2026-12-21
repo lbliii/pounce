@@ -1,6 +1,6 @@
 ---
-title: Extending
-description: ASGI bridge internals and protocol handler interface
+title: "Extend Pounce protocol handling"
+description: "Find where a protocol handler hands a request to the ASGI application and how a response travels back."
 draft: false
 weight: 60
 lang: en
@@ -12,6 +12,7 @@ icon: puzzle
 
 cascade:
   type: doc
+nav_title: "Extending"
 ---
 
 :::{cards}

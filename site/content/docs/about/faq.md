@@ -1,6 +1,6 @@
 ---
-title: FAQ
-description: Frequently asked questions about Pounce
+title: "Pounce ASGI server questions and answers"
+description: "Check how Pounce fits a Python web application and find the relevant setup and deployment guides."
 draft: false
 weight: 50
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [faq, questions]
 keywords: [faq, questions, answers, help]
 category: explanation
+nav_title: "FAQ"
 ---
 
 ## General

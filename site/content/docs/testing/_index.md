@@ -1,6 +1,6 @@
 ---
-title: Testing
-description: Run integration tests against a real Pounce server
+title: "Run ASGI integration tests against a Pounce server"
+description: "Start a real server for an integration test and exercise the application over a connection."
 draft: false
 weight: 80
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [testing, pytest, integration]
 keywords: [testing, pytest, testserver, integration]
 category: guide
+nav_title: "Testing"
 ---
 
 Use `TestServer` to send a request through the listener and worker.

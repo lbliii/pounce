@@ -1,6 +1,6 @@
 ---
-title: Production
-description: Running Pounce in production environments
+title: "Run Pounce behind a production reverse proxy"
+description: "Choose a bind address for the proxy location, start a worker and check how forwarded headers are handled."
 draft: false
 weight: 30
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [production, deployment, hardening, scaling]
 keywords: [production, deployment, reverse-proxy, nginx, caddy, systemd, docker, unix-socket, health-check]
 category: how-to
+nav_title: "Production"
 ---
 
 ## Recommended Configuration

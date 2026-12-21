@@ -1,6 +1,6 @@
 ---
-title: CLI Reference
-description: Command-line options for the pounce command
+title: "Pounce command-line flags for serving ASGI apps"
+description: "Find the pounce serve options for the application import path, bind address, port and workers."
 draft: false
 weight: 20
 lang: en
@@ -8,6 +8,7 @@ type: doc
 tags: [cli, command-line, reference]
 keywords: [cli, command-line, pounce, arguments, flags]
 category: reference
+nav_title: "CLI Reference"
 ---
 
 ## Usage

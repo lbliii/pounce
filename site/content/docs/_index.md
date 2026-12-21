@@ -1,6 +1,6 @@
 ---
-title: Documentation
-description: Serve an ASGI app, test a response and prepare for deployment.
+title: "Pounce documentation for serving Python ASGI apps"
+description: "Run an ASGI application, check a response and choose worker and deployment settings for your server."
 draft: false
 weight: 10
 lang: en
@@ -10,6 +10,7 @@ category: overview
 
 cascade:
   type: doc
+nav_title: "Documentation"
 ---
 
 ## Learn Pounce
