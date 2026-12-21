@@ -36,6 +36,9 @@ _IIC_SKIP_FIELDS: frozenset[str] = frozenset(
 class ServerConfig:
     """Immutable server configuration.
 
+    If a redirect loses HTTPS, [trace the scheme through the proxy](https://lbliii.github.io/pounce/docs/deployment/production/#why-does-fastapi-redirect-https-to-http)
+    before choosing which peers to trust.
+
     All settings for a pounce server instance. Created once at startup,
     shared across all worker threads (safe because frozen).
 

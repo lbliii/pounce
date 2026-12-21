@@ -11,6 +11,10 @@ category: how-to
 nav_title: "Production"
 ---
 
+If a link works with a trailing slash but loses HTTPS without it,
+[inspect the first redirect](#why-does-fastapi-redirect-https-to-http).
+For a new deployment, start with the proxy address below.
+
 ## Recommended Configuration
 
 For a proxy on the same machine, start on loopback. Use a private interface
@@ -140,6 +144,48 @@ one trusted proxy sits in front of Pounce.
 :::{warning}
 Never set `trusted_hosts=("*",)` in internet-facing deployments. A wildcard trusts every peer, allowing any client to spoof their IP via `X-Forwarded-For`.
 :::
+
+### Why does FastAPI redirect HTTPS to HTTP?
+
+Suppose FastAPI serves `/items/`. A direct visit works, but when someone
+opens `/items` the browser switches to HTTP. Inspect the first response
+without following it. Substitute your public hostname and a route that
+accepts GET.
+
+```bash
+curl -sS -D - -o /dev/null https://app.example/items
+```
+
+Read the `Location` header. The final slash and the scheme give you two
+different clues.
+
+```text
+Browser                    TLS proxy                  Pounce → FastAPI
+GET https://…/items  ────► terminates TLS ──────────► GET /items over HTTP
+                           X-Forwarded-Proto: https     │
+                                                       ▼
+Browser follows ◄───────── 307 Location: https://app.example/items/
+```
+
+With FastAPI 0.168.3 and Pounce 0.11.2, the same route redirected in both
+cases below. The proxy sent `X-Forwarded-Proto: https` and preserved the
+public host.
+
+| What Pounce sees | ASGI scheme | Location |
+| --- | --- | --- |
+| Peer outside the trusted set | `http` | `http://app.example/items/` |
+| Trusted proxy peer | `https` | `https://app.example/items/` |
+
+If the host or scheme is wrong, check that the TLS proxy sets the
+forwarded scheme itself and passes the public host. Then [configure proxy
+trust](#proxy-header-trust) for the direct peer that Pounce actually sees.
+Keep the backend private. Trusting every client lets a caller supply those
+headers directly.
+
+Repeat the request. The destination must keep HTTPS, the public hostname
+and the expected path. If only the slash changed, linking to `/items/`
+directly avoids the extra round trip. For a missing path prefix, check
+[FastAPI’s proxy and root path guide](https://fastapi.tiangolo.com/advanced/behind-a-proxy/).
 
 ## Health Checks
 
