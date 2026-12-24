@@ -4,7 +4,7 @@
 PYTHON_VERSION ?= 3.14t
 VENV_DIR ?= .venv
 
-.PHONY: all help setup install test lint format format-check ty preflight graphify-baseline clean build publish release gh-release
+.PHONY: all help setup install verify-personas test lint format format-check ty preflight graphify-baseline clean build publish release gh-release
 
 all: help
 
@@ -17,6 +17,7 @@ help:
 	@echo "  make setup      - Create virtual environment with Python $(PYTHON_VERSION)"
 	@echo "  make install    - Install dependencies in development mode"
 	@echo "  make test       - Run the test suite"
+	@echo "  make verify-personas - Run persona verification checks (CHIRP=..., FURATENA=... adds downstream serving checks)"
 	@echo "  make lint       - Run lint, diagnostics, and architecture gates"
 	@echo "  make format     - Run ruff formatter"
 	@echo "  make format-check - Check ruff formatting"
@@ -43,6 +44,12 @@ install:
 
 test:
 	uv run python -m pytest -q --tb=short
+
+verify-personas:
+	PYTHON_GIL=0 uv run --no-sync python scripts/verify/persona_checks.py appdev
+	PYTHON_GIL=0 uv run --no-sync python scripts/verify/persona_checks.py operator
+	PYTHON_GIL=0 uv run --no-sync python scripts/verify/persona_checks.py security
+	PYTHON_GIL=0 uv run --no-sync python scripts/verify/persona_checks.py downstream $(if $(CHIRP),--chirp $(CHIRP),) $(if $(FURATENA),--furatena $(FURATENA),)
 
 lint:
 	uv run ruff check .
