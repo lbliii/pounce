@@ -26,6 +26,7 @@ from typing import Final
 
 from pounce._errors import ParseError
 from pounce.protocols._base import RequestReceived
+from pounce.protocols.h1_policy import _enforce_header_block_size, _validate_parsed_headers
 
 logger = logging.getLogger("pounce.parser")
 
@@ -74,20 +75,10 @@ def parse_request(
     # Find end of headers
     header_end = data.find(_CRLFCRLF)
     if header_end == -1:
-        if length > max_header_size:
-            raise ParseError(
-                "Request headers too large",
-                code="POUNCE_PARSE_HEADERS_TOO_LARGE",
-                hint=f"Increase max_header_size (current: {max_header_size} bytes).",
-            )
+        _enforce_header_block_size(length, max_header_size)
         return (None, b"", 0, False)
 
-    if header_end > max_header_size:
-        raise ParseError(
-            "Request headers too large",
-            code="POUNCE_PARSE_HEADERS_TOO_LARGE",
-            hint=f"Increase max_header_size (current: {max_header_size} bytes).",
-        )
+    _enforce_header_block_size(header_end, max_header_size)
 
     head = data[:header_end]
     body_start = header_end + 4  # skip \r\n\r\n
@@ -132,10 +123,6 @@ def parse_request(
     header_start = first_line_end + 2 if first_line_end != -1 else len(head)
     header_block = head[header_start:]
     headers: list[tuple[bytes, bytes]] = []
-    content_length = -1  # -1 = not set
-    has_transfer_encoding = False
-    chunked = False
-    host_count = 0
 
     pos = 0
     block_len = len(header_block)
@@ -163,56 +150,9 @@ def parse_request(
         if b" " in name or b"\x00" in name:
             raise ParseError("Invalid header name", code="POUNCE_PARSE_BAD_HEADER_NAME")
 
-        name_lower = name.lower()
-        headers.append((name_lower, value))
+        headers.append((name.lower(), value))
 
-        if len(headers) > max_headers:
-            raise ParseError(
-                "Too many headers",
-                code="POUNCE_PARSE_TOO_MANY_HEADERS",
-                hint=f"Increase max_headers (current: {max_headers}).",
-            )
-
-        if name_lower == b"content-length":
-            if content_length != -1:
-                raise ParseError(
-                    "Duplicate Content-Length header",
-                    code="POUNCE_PARSE_DUPLICATE_CONTENT_LENGTH",
-                )
-            try:
-                content_length = int(value)
-            except ValueError:
-                raise ParseError(
-                    "Invalid Content-Length value",
-                    code="POUNCE_PARSE_BAD_CONTENT_LENGTH",
-                ) from None
-            if content_length < 0:
-                raise ParseError(
-                    "Negative Content-Length",
-                    code="POUNCE_PARSE_NEGATIVE_CONTENT_LENGTH",
-                )
-        elif name_lower == b"transfer-encoding":
-            has_transfer_encoding = True
-            if b"chunked" in value.lower():
-                chunked = True
-        elif name_lower == b"host":
-            # Duplicate Host is a request-smuggling / routing-desync vector
-            # (RFC 9112 §3.2). h11 (the async path) rejects this too — keep
-            # both worker paths in lockstep.
-            host_count += 1
-            if host_count > 1:
-                raise ParseError(
-                    "Duplicate Host header",
-                    code="POUNCE_PARSE_DUPLICATE_HOST",
-                )
-
-    # CL + TE together is a smuggling vector (RFC 7230 §3.3.3)
-    if content_length >= 0 and has_transfer_encoding:
-        raise ParseError(
-            "Content-Length with Transfer-Encoding",
-            code="POUNCE_PARSE_SMUGGLING_CL_TE",
-            hint="RFC 7230 §3.3.3 forbids both headers on the same request.",
-        )
+    content_length, chunked = _validate_parsed_headers(headers, max_headers=max_headers)
 
     # Determine body size
     if chunked:

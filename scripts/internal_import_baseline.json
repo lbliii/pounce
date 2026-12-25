@@ -217,6 +217,16 @@
       "count": 1
     },
     {
+      "path": "src/pounce/_fast_h1.py",
+      "symbol": "pounce.protocols.h1_policy._enforce_header_block_size",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/_fast_h1.py",
+      "symbol": "pounce.protocols.h1_policy._validate_parsed_headers",
+      "count": 1
+    },
+    {
       "path": "src/pounce/_h2_handler.py",
       "symbol": "pounce._concurrency.race_first_completed",
       "count": 1
@@ -959,6 +969,11 @@
     {
       "path": "src/pounce/protocols/h1.py",
       "symbol": "pounce._sendfile.SendfileRegion",
+      "count": 1
+    },
+    {
+      "path": "src/pounce/protocols/h1_policy.py",
+      "symbol": "pounce._errors.ParseError",
       "count": 1
     },
     {

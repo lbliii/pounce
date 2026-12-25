@@ -43,9 +43,15 @@ from pounce.transport import close_writer
 def _create_h1_protocol(
     *,
     max_incomplete_event_size: int | None = None,
+    max_headers: int = 100,
+    max_header_size: int = 65_536,
 ) -> H1Protocol:
     """Create an HTTP/1.1 protocol handler."""
-    return H1Protocol(max_incomplete_event_size=max_incomplete_event_size)
+    return H1Protocol(
+        max_incomplete_event_size=max_incomplete_event_size,
+        max_headers=max_headers,
+        max_header_size=max_header_size,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,6 +361,8 @@ class AsyncPool:
 
         proto = _create_h1_protocol(
             max_incomplete_event_size=self._config.h11_max_incomplete_event_size,
+            max_headers=self._config.max_headers,
+            max_header_size=self._config.max_header_size,
         )
 
         request_method = scope.get("method", "GET").encode()

@@ -83,14 +83,14 @@ This protection applies to both HTTP/1.1 and HTTP/2 responses.
 
 ## Request Smuggling Prevention
 
-HTTP request smuggling exploits ambiguities when `Content-Length` and `Transfer-Encoding` headers conflict. Pounce relies on h11's strict HTTP parser, which:
+HTTP request smuggling exploits ambiguities when `Content-Length` and `Transfer-Encoding` headers conflict. Pounce rejects requests that carry both headers (`POUNCE_PARSE_SMUGGLING_CL_TE`) on the async and sync workers. The parsers also:
 
-- **Enforces RFC 9112 framing rules** — `Transfer-Encoding` takes precedence over `Content-Length`
-- **Rejects duplicate `Content-Length` headers** with different values
-- **Rejects obfuscated `Transfer-Encoding`** variants (e.g. `Transfer-Encoding: chunked, identity`)
-- **Rejects null bytes** in header values
+- **Reject duplicate `Content-Length` headers** with different values
+- **Reject obfuscated `Transfer-Encoding`** variants (e.g. `Transfer-Encoding: chunked, identity`)
+- **Reject null bytes** in header values
+- **Enforce `max_headers` and `max_header_size`** on both worker paths
 
-Because Pounce is not an intermediary (it's the terminal server), desynchronisation attacks are not applicable. The h11 parser's strict mode prevents all known smuggling vectors.
+Because Pounce is not an intermediary (it's the terminal server), desynchronisation attacks are not applicable.
 
 ## Slowloris Protection
 

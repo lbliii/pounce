@@ -197,9 +197,15 @@ def _make_asyncio_server_wakeup_idempotent(server: asyncio.Server) -> None:
 def _create_h1_protocol(
     *,
     max_incomplete_event_size: int | None = None,
+    max_headers: int = 100,
+    max_header_size: int = 65_536,
 ) -> H1Protocol:
     """Create an HTTP/1.1 protocol handler."""
-    return H1Protocol(max_incomplete_event_size=max_incomplete_event_size)
+    return H1Protocol(
+        max_incomplete_event_size=max_incomplete_event_size,
+        max_headers=max_headers,
+        max_header_size=max_header_size,
+    )
 
 
 def _declared_content_length(headers: Sequence[tuple[bytes, bytes]]) -> int | None:
@@ -1696,6 +1702,8 @@ class Worker:
 
         proto = _create_h1_protocol(
             max_incomplete_event_size=self._config.h11_max_incomplete_event_size,
+            max_headers=self._config.max_headers,
+            max_header_size=self._config.max_header_size,
         )
 
         request_count = 0
