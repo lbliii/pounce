@@ -24,13 +24,12 @@ from pounce.protocols.h1 import H1Protocol
 class TestContentLengthTransferEncodingConflict:
     """Requests with both CL and TE must be rejected or handled safely."""
 
-    def test_cl_and_te_chunked_uses_chunked_framing(self):
-        """CL.TE: When both are present, h11 uses chunked framing (TE wins).
+    def test_cl_and_te_chunked_rejected(self):
+        """CL.TE: both Content-Length and Transfer-Encoding must be rejected.
 
-        Per RFC 9112 Section 6.1, Transfer-Encoding overrides Content-Length.
-        h11 correctly uses chunked framing for body delivery. The CL header
-        may be passed through as metadata, but pounce's ASGI bridge controls
-        body delivery via receive(), so the CL value is never used for framing.
+        h11 follows RFC 9112 and lets Transfer-Encoding override Content-Length.
+        Pounce rejects the combination on every worker path (RFC 7230 §3.3.3)
+        so a front-end that keys off Content-Length cannot desync from pounce.
         """
         proto = H1Protocol()
         raw = (
@@ -41,14 +40,10 @@ class TestContentLengthTransferEncodingConflict:
             b"\r\n"
             b"5\r\nhello\r\n0\r\n\r\n"
         )
-        events = proto.receive_data(raw)
-        # h11 accepts and uses chunked framing — body is "hello" (5 bytes),
-        # not "5\r\nhe" (6 bytes that CL would imply if it were used)
-        assert any(isinstance(e, RequestReceived) for e in events)
-        from pounce.protocols._base import BodyReceived
-
-        body_data = b"".join(e.data for e in events if isinstance(e, BodyReceived))
-        assert body_data == b"hello"  # chunked framing, not CL framing
+        with pytest.raises(ParseError, match="Content-Length with Transfer-Encoding") as exc:
+            proto.receive_data(raw)
+        assert exc.value.code == "POUNCE_PARSE_SMUGGLING_CL_TE"
+        assert exc.value.status_code == 400
 
     def test_duplicate_content_length_different_values_rejected(self):
         """Duplicate Content-Length headers with conflicting values are rejected."""
@@ -182,7 +177,7 @@ class TestCRLFInjection:
 
 
 class TestMaxHeadersEnforcement:
-    """Fast H1 parser must reject requests exceeding max_headers."""
+    """H1 parsers must reject requests exceeding max_headers."""
 
     def _make_request(self, num_headers: int) -> bytes:
         headers = "".join(f"X-H-{i}: value{i}\r\n" for i in range(num_headers))
@@ -206,6 +201,26 @@ class TestMaxHeadersEnforcement:
         buf = memoryview(raw)
         result, _, _, _ = parse_request(buf, len(raw), max_headers=100)
         assert result is not None
+
+    def test_h1_protocol_rejects_too_many_headers(self):
+        """The async h11 path enforces the same max_headers ceiling."""
+        raw = self._make_request(101)
+        with pytest.raises(ParseError, match="Too many headers") as exc:
+            H1Protocol(max_headers=100).receive_data(raw)
+        assert exc.value.code == "POUNCE_PARSE_TOO_MANY_HEADERS"
+        assert exc.value.status_code == 400
+
+    def test_h1_protocol_accepts_exact_header_limit(self):
+        raw = self._make_request(99)  # 99 + Host = 100
+        events = H1Protocol(max_headers=100).receive_data(raw)
+        assert any(isinstance(e, RequestReceived) for e in events)
+
+    def test_h1_protocol_rejects_oversized_header_block(self):
+        raw = b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Pad: " + b"A" * 200 + b"\r\n\r\n"
+        with pytest.raises(ParseError, match="Request headers too large") as exc:
+            H1Protocol(max_header_size=64).receive_data(raw)
+        assert exc.value.code == "POUNCE_PARSE_HEADERS_TOO_LARGE"
+        assert exc.value.status_code == 400
 
 
 @pytest.mark.issue(257)

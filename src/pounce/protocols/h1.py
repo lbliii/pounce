@@ -21,6 +21,14 @@ from pounce.protocols._base import (
     ProtocolEvent,
     RequestReceived,
 )
+from pounce.protocols.h1_policy import (
+    DEFAULT_MAX_HEADER_SIZE,
+    DEFAULT_MAX_HEADERS,
+    _enforce_header_block_size,
+    _validate_parsed_headers,
+)
+
+_CRLFCRLF = b"\r\n\r\n"
 
 
 class H1Protocol:
@@ -32,16 +40,38 @@ class H1Protocol:
     Args:
         max_incomplete_event_size: Maximum bytes h11 will buffer for an
             incomplete event. None uses h11's default (16 KB).
+        max_headers: Maximum number of request headers. Matches
+            ``ServerConfig.max_headers``.
+        max_header_size: Maximum request header-block size in bytes. Matches
+            ``ServerConfig.max_header_size``.
 
     """
 
-    __slots__ = ("_conn",)
+    __slots__ = (
+        "_conn",
+        "_header_scan",
+        "_max_header_size",
+        "_max_headers",
+        "_pending_parse_error",
+        "_scanning_headers",
+    )
 
-    def __init__(self, *, max_incomplete_event_size: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        max_incomplete_event_size: int | None = None,
+        max_headers: int = DEFAULT_MAX_HEADERS,
+        max_header_size: int = DEFAULT_MAX_HEADER_SIZE,
+    ) -> None:
         kwargs: dict[str, int] = {}
         if max_incomplete_event_size is not None:
             kwargs["max_incomplete_event_size"] = max_incomplete_event_size
         self._conn = h11.Connection(h11.SERVER, **kwargs)
+        self._max_headers = max_headers
+        self._max_header_size = max_header_size
+        self._header_scan = bytearray()
+        self._scanning_headers = True
+        self._pending_parse_error: ParseError | None = None
 
     # -- ProtocolHandler interface ------------------------------------------
 
@@ -69,6 +99,7 @@ class H1Protocol:
         Parsing is :meth:`pull_events`. Never pass ``b""`` to flush: h11
         treats empty input as end of stream.
         """
+        self._note_header_bytes(data)
         self._conn.receive_data(data)
 
     def next_events(self) -> list[ProtocolEvent]:
@@ -115,6 +146,7 @@ class H1Protocol:
 
         """
         events: list[ProtocolEvent] = []
+        self._raise_pending_parse_error()
 
         while True:
             # MUST_CLOSE plus leftover bytes raises "Got data when expecting
@@ -134,11 +166,13 @@ class H1Protocol:
 
             match event:
                 case h11.Request():
+                    headers = tuple((name, value) for name, value in event.headers)
+                    self._validate_request_headers(headers)
                     events.append(
                         RequestReceived(
                             method=event.method,
                             target=event.target,
-                            headers=tuple((name, value) for name, value in event.headers),
+                            headers=headers,
                             http_version=event.http_version.decode("ascii"),
                         )
                     )
@@ -270,6 +304,44 @@ class H1Protocol:
     def start_new_cycle(self) -> None:
         """Prepare for the next request on keep-alive connections."""
         self._conn.start_next_cycle()
+        self._scanning_headers = True
+        self._header_scan.clear()
+        trailing, _closed = self._conn.trailing_data
+        if trailing:
+            # Pipelined bytes are already inside h11; scan them for the next
+            # header block without feeding h11 a second time.
+            self._note_header_bytes(trailing)
+
+    def _note_header_bytes(self, data: bytes) -> None:
+        """Track the current request head so ``max_header_size`` can be enforced."""
+        if not self._scanning_headers or self._pending_parse_error is not None:
+            return
+        self._header_scan.extend(data)
+        header_end = self._header_scan.find(_CRLFCRLF)
+        try:
+            if header_end == -1:
+                _enforce_header_block_size(len(self._header_scan), self._max_header_size)
+                return
+            _enforce_header_block_size(header_end, self._max_header_size)
+        except ParseError as exc:
+            self._pending_parse_error = exc
+            return
+        self._scanning_headers = False
+        self._header_scan.clear()
+
+    def _validate_request_headers(self, headers: tuple[tuple[bytes, bytes], ...]) -> None:
+        """Apply the shared header policy after h11 has parsed a request."""
+        try:
+            _validate_parsed_headers(headers, max_headers=self._max_headers)
+        except ParseError as exc:
+            self._pending_parse_error = exc
+            raise
+
+    def _raise_pending_parse_error(self) -> None:
+        """Raise a parse error recorded while scanning or validating headers."""
+        pending = self._pending_parse_error
+        if pending is not None:
+            raise pending
 
     # -- Introspection ------------------------------------------------------
 
