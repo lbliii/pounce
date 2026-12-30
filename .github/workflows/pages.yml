@@ -62,7 +62,7 @@ jobs:
           "$bin/python" site/check_motion.py site/pages
 
       - name: Stress-test the staged Docs theme
-        uses: lbliii/furatena/.github/actions/docs-theme-stress@aff0570d0501a1cd70b7c1fa03bb4f0ba46bec87
+        uses: lbliii/furatena/.github/actions/docs-theme-stress@f3308e2876f167a9eae1ccae3fe9f9407163dddb
         with:
           pages: site/pages
 

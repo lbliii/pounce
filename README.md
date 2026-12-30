@@ -282,6 +282,15 @@ before upgrading.
 free-threaded import check and an optional loopback ASGI smoke test. It never
 imports your application or changes the server's runtime dependencies.
 
+## Preview the documentation theme
+
+Run `./studio.sh` with uv to build a temporary Pages site and open Plume
+Studio. Pass a staged Pages directory to reuse an export. Click an element
+to trace its styles, then use **Compare live** to try edits across the home
+page and reader at phone or desktop widths. Review can patch local
+presentation CSS. Generated theme files stay preview-only.
+Stop with Ctrl-C.
+
 ## License
 
 MIT
