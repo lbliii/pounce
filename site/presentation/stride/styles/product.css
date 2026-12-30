@@ -552,6 +552,12 @@ body.fura-root[data-fura-presentation] {
     background: var(--ink);
     color: var(--paper);
   }
+  @media (prefers-reduced-motion: reduce) {
+    .controls .tab button {
+      /* Cancel an in-flight color change when the trace stops moving. */
+      transition: none;
+    }
+  }
   .output {
     display: grid;
     grid-template-columns: 1fr 1fr;
