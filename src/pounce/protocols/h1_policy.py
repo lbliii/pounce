@@ -69,18 +69,20 @@ def _validate_parsed_headers(
                     "Duplicate Content-Length header",
                     code="POUNCE_PARSE_DUPLICATE_CONTENT_LENGTH",
                 )
-            try:
-                content_length = int(value)
-            except ValueError:
+            # RFC 9112 ignores leading/trailing OWS; RFC 9110 §8.6 then
+            # requires 1*DIGIT. int() also accepts '+5', '1_0', and ' 5 '.
+            cl_value = value.strip(b" \t")
+            if not cl_value or not cl_value.isdigit():
+                if cl_value.startswith(b"-") and cl_value[1:].isdigit():
+                    raise ParseError(
+                        "Negative Content-Length",
+                        code="POUNCE_PARSE_NEGATIVE_CONTENT_LENGTH",
+                    )
                 raise ParseError(
                     "Invalid Content-Length value",
                     code="POUNCE_PARSE_BAD_CONTENT_LENGTH",
-                ) from None
-            if content_length < 0:
-                raise ParseError(
-                    "Negative Content-Length",
-                    code="POUNCE_PARSE_NEGATIVE_CONTENT_LENGTH",
                 )
+            content_length = int(cl_value)
         elif name_lower == b"transfer-encoding":
             has_transfer_encoding = True
             if b"chunked" in value.lower():

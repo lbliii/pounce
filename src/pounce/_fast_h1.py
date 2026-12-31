@@ -11,7 +11,7 @@ checks that matter for real-world deployment:
 - Duplicate Content-Length detection (request smuggling vector)
 - Duplicate Host detection (request smuggling / routing-desync vector)
 - Content-Length + Transfer-Encoding conflict (RFC 7230 §3.3.3)
-- Negative or non-numeric Content-Length rejection
+- Content-Length must be 1*DIGIT (RFC 9110 §8.6); negatives stay distinct
 - Chunked Transfer-Encoding detection (returns flag so caller can handle)
 
 Not a full HTTP parser — does not handle:
