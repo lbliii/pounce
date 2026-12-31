@@ -1,0 +1,9 @@
+{
+  "spec": "orrery-project/0.1",
+  "prefix": "pounce",
+  "stars": [
+    {
+      "path": ".orrery/stars/serve.json"
+    }
+  ]
+}
