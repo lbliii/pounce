@@ -289,6 +289,8 @@ class TestStreamingHandoff:
 
 class TestWebSocketHandoff:
     def test_completes_handshake(self) -> None:
+        pytest.importorskip("wsproto")
+
         async def ws_app(scope: Scope, receive: Receive, send: Send) -> None:
             msg = await receive()
             if msg["type"] == "websocket.connect":

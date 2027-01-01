@@ -149,4 +149,5 @@ class TestBuildALPNProtocols:
 
     @pytest.mark.issue(243)
     def test_http2_enabled_prefers_h2_when_installed(self) -> None:
+        pytest.importorskip("h2")
         assert _build_alpn_protocols(http2_enabled=True) == ["h2", "http/1.1"]

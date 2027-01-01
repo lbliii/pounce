@@ -243,6 +243,7 @@ def _ws_text(path: str) -> dict:
 
 @pytest.mark.parametrize("mode", MODES)
 def test_websocket_scope_carries_peer(mode: str, sock_path: str) -> None:
+    pytest.importorskip("wsproto")
     app = _PeerApp()
     with TestServer(app, uds=sock_path, worker_mode=mode):
         data = _ws_text(sock_path)

@@ -4,6 +4,8 @@ import subprocess
 import sys
 from dataclasses import fields
 
+import pytest
+
 
 class TestTopLevelExports:
     """pounce.* exports are importable."""
@@ -40,6 +42,66 @@ class TestTopLevelExports:
 
         assert isinstance(__version__, str)
         assert __version__.count(".") >= 2  # Semver (e.g. 0.2.0)
+
+    def test_import_pounce_skips_server_stack_and_version_metadata(self) -> None:
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """
+import sys
+import pounce
+
+assert "pounce.embedded" not in sys.modules
+assert "pounce.server" not in sys.modules
+assert "pounce._state" not in sys.modules
+assert "importlib.metadata" not in sys.modules
+assert "embedded" in pounce.__all__
+assert "EmbeddedServer" in pounce.__all__
+assert "__version__" in pounce.__all__
+assert "embedded" in dir(pounce)
+
+from pounce import EmbeddedServer, __version__, embedded
+from pounce.embedded import EmbeddedServer as DirectServer
+from pounce.embedded import embedded as direct_embedded
+
+assert embedded is direct_embedded
+assert EmbeddedServer is DirectServer
+assert isinstance(__version__, str)
+assert __version__.count(".") >= 2
+assert "pounce.embedded" in sys.modules
+assert "pounce.server" in sys.modules
+""",
+            ],
+            check=True,
+            timeout=15,
+        )
+
+    def test_unknown_package_attribute_raises(self) -> None:
+        import pounce
+
+        missing = "not_a_public_export"
+        with pytest.raises(AttributeError, match="no attribute"):
+            getattr(pounce, missing)
+
+    def test_embedded_helper_survives_submodule_import(self) -> None:
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """
+import pounce
+from pounce.embedded import EmbeddedServer
+from pounce.embedded import embedded as embedded_fn
+
+assert pounce.embedded is embedded_fn
+assert callable(pounce.embedded)
+assert pounce.EmbeddedServer is EmbeddedServer
+""",
+            ],
+            check=True,
+            timeout=15,
+        )
 
     def test_asgi_types(self):
         from pounce import ASGIApp, Receive, Scope, Send
