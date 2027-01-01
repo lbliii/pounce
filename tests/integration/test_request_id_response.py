@@ -7,13 +7,17 @@ it, and must leave a single header when the app already set one.
 from __future__ import annotations
 
 import datetime
+import socket
 import ssl
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-import httpx
+import h2.config
+import h2.connection
+import h2.events
 import pytest
 
 from pounce._runtime import is_gil_enabled
@@ -138,6 +142,85 @@ def _generate_tls_files(directory: Path) -> tuple[Path, Path]:
     return cert_file, key_file
 
 
+def _h2_ssl_context() -> ssl.SSLContext:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    context.set_alpn_protocols(["h2"])
+    return context
+
+
+def _h2_get(host: str, port: int) -> tuple[int, list[tuple[bytes, bytes]]]:
+    """GET / over TLS+HTTP/2 and return status plus the raw header list."""
+    ssl_context = _h2_ssl_context()
+    last_error: Exception | None = None
+    for _ in range(8):
+        raw: socket.socket | None = None
+        tls: ssl.SSLSocket | None = None
+        try:
+            raw = socket.create_connection((host, port), timeout=5.0)
+            tls = ssl_context.wrap_socket(raw, server_hostname="localhost")
+            raw = None
+            if tls.selected_alpn_protocol() != "h2":
+                raise RuntimeError(f"expected ALPN h2, got {tls.selected_alpn_protocol()!r}")
+            conn = h2.connection.H2Connection(
+                config=h2.config.H2Configuration(client_side=True, header_encoding="utf-8")
+            )
+            conn.initiate_connection()
+            tls.sendall(conn.data_to_send())
+            stream_id = conn.get_next_available_stream_id()
+            conn.send_headers(
+                stream_id,
+                [
+                    (":method", "GET"),
+                    (":path", "/"),
+                    (":authority", f"{host}:{port}"),
+                    (":scheme", "https"),
+                ],
+                end_stream=True,
+            )
+            tls.sendall(conn.data_to_send())
+
+            status = 0
+            headers: list[tuple[bytes, bytes]] = []
+            ended = False
+            while not ended:
+                data = tls.recv(65535)
+                if not data:
+                    break
+                for event in conn.receive_data(data):
+                    if isinstance(event, h2.events.ResponseReceived):
+                        for name, value in event.headers:
+                            name_b = name if isinstance(name, bytes) else name.encode("latin-1")
+                            value_b = value if isinstance(value, bytes) else value.encode("latin-1")
+                            headers.append((name_b, value_b))
+                            if name_b == b":status":
+                                status = int(value_b)
+                    elif isinstance(event, h2.events.StreamEnded | h2.events.ConnectionTerminated):
+                        ended = True
+                pending = conn.data_to_send()
+                if pending:
+                    tls.sendall(pending)
+            if status:
+                return status, headers
+            raise RuntimeError("HTTP/2 response ended without a status")
+        except (OSError, RuntimeError, ssl.SSLError) as exc:
+            last_error = exc
+            time.sleep(0.05)
+        finally:
+            if tls is not None:
+                tls.close()
+            elif raw is not None:
+                raw.close()
+    assert last_error is not None
+    raise last_error
+
+
+def _header_values(headers: list[tuple[bytes, bytes]], name: bytes) -> list[bytes]:
+    needle = name.lower()
+    return [value for header_name, value in headers if header_name.lower() == needle]
+
+
 def test_async_worker_keeps_single_app_request_id() -> None:
     """H1 async bridge emits one ``x-request-id`` when the app already set it."""
     with TestServer(_app_sets_request_id, worker_mode="async") as server:
@@ -180,49 +263,31 @@ def test_sync_worker_injects_request_id_when_absent() -> None:
 def test_h2_bridge_keeps_single_app_request_id(tmp_path: Path) -> None:
     """H2 bridge emits one ``x-request-id`` when the app already set it."""
     cert_file, key_file = _generate_tls_files(tmp_path)
-    ssl_context = ssl.create_default_context()
-    ssl_context.check_hostname = False
-    ssl_context.verify_mode = ssl.CERT_NONE
-    ssl_context.set_alpn_protocols(["h2"])
+    with TestServer(
+        _app_sets_request_id,
+        worker_mode="async",
+        ssl_certfile=str(cert_file),
+        ssl_keyfile=str(key_file),
+    ) as server:
+        status, headers = _h2_get(server.host, server.port)
 
-    with (
-        TestServer(
-            _app_sets_request_id,
-            worker_mode="async",
-            ssl_certfile=str(cert_file),
-            ssl_keyfile=str(key_file),
-        ) as server,
-        httpx.Client(http2=True, verify=ssl_context) as client,
-    ):
-        response = client.get(f"https://{server.host}:{server.port}/")
-
-    assert response.status_code == 200
-    assert response.http_version == "HTTP/2"
-    assert response.headers.get_list("x-request-id") == [_APP_REQUEST_ID.decode()]
+    assert status == 200
+    assert _header_values(headers, b"x-request-id") == [_APP_REQUEST_ID]
 
 
 @pytest.mark.skipif(not is_h2_available(), reason="h2 extra is not installed")
 def test_h2_bridge_injects_request_id_when_absent(tmp_path: Path) -> None:
     """H2 bridge still injects ``x-request-id`` when the app omitted it."""
     cert_file, key_file = _generate_tls_files(tmp_path)
-    ssl_context = ssl.create_default_context()
-    ssl_context.check_hostname = False
-    ssl_context.verify_mode = ssl.CERT_NONE
-    ssl_context.set_alpn_protocols(["h2"])
+    with TestServer(
+        _app_omits_request_id,
+        worker_mode="async",
+        ssl_certfile=str(cert_file),
+        ssl_keyfile=str(key_file),
+    ) as server:
+        status, headers = _h2_get(server.host, server.port)
 
-    with (
-        TestServer(
-            _app_omits_request_id,
-            worker_mode="async",
-            ssl_certfile=str(cert_file),
-            ssl_keyfile=str(key_file),
-        ) as server,
-        httpx.Client(http2=True, verify=ssl_context) as client,
-    ):
-        response = client.get(f"https://{server.host}:{server.port}/")
-
-    ids = response.headers.get_list("x-request-id")
-    assert response.status_code == 200
-    assert response.http_version == "HTTP/2"
+    ids = _header_values(headers, b"x-request-id")
+    assert status == 200
     assert len(ids) == 1
     assert ids[0]
