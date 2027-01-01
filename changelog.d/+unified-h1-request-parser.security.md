@@ -1,1 +1,0 @@
-HTTP/1.1 request heads are parsed by one strict parser on every worker. Requests that previously slipped through on one path now get 400: header lines with no colon, obs-fold, whitespace before the colon, bare CR/LF, non-token field names, CTL in field values, Content-Length that is not 1*DIGIT, missing HTTP/1.1 Host, and Transfer-Encoding whose final coding is not chunked.
