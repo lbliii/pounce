@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import h11
 import hypothesis.strategies as st
+import pytest
 from hypothesis import given, settings
 
 from pounce._errors import ParseError
@@ -122,7 +123,9 @@ def _allowlisted_stricter(raw: bytes) -> bool:
 
 
 _method = st.sampled_from([b"GET", b"POST", b"HEAD", b"PUT", b"QUERY"])
-_target = st.sampled_from([b"/", b"/items", b"/api/v1/items?limit=50"])
+_target = st.sampled_from(
+    [b"/", b"/items", b"/api/v1/items?limit=50", b"/\x80", b"/\xff", b"/foo\x7f"]
+)
 _version = st.sampled_from([b"HTTP/1.1", b"HTTP/1.0", b"HTTP/1.2"])
 _token_name = st.sampled_from(
     [b"Host", b"Accept", b"X-Trace", b"Content-Length", b"Transfer-Encoding"]
@@ -134,10 +137,14 @@ _value = st.sampled_from(
         b"5",
         b"+5",
         b" 5 ",
+        b"  bar",
+        b"\tbar\t",
         b"chunked",
         b"chunked, gzip",
         b"abc",
         b"a\x01b",
+        b"1" * 20,
+        b"1" * 21,
     ]
 )
 _header = st.tuples(_token_name, _value)
@@ -202,3 +209,23 @@ class TestDifferentialAgainstH11:
         for name, citation in STRICTER_THAN_H11:
             assert name
             assert "RFC" in citation
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Foo:   bar\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Foo: \tbar\t\r\n\r\n",
+            b"GET /\x80 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: " + b"1" * 21 + b"\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: " + b"1" * 20 + b"\r\n\r\n",
+        ],
+    )
+    def test_probe_cases_match_h11_accept_reject(self, raw: bytes) -> None:
+        pounce_ok = _pounce_accepts_head(raw)
+        h11_ok = _h11_accepts_head(raw)
+        if pounce_ok and not h11_ok:
+            raise AssertionError(f"pounce accepted a head h11 rejected: {raw!r}")
+        if h11_ok and not pounce_ok:
+            assert _allowlisted_stricter(raw), (
+                f"pounce rejected a head h11 accepted, and the case is not allowlisted: {raw!r}"
+            )

@@ -68,6 +68,12 @@ def test_memoryview_and_incomplete() -> None:
         (b"GET / HTTP/1.2\r\nHost: x\r\n\r\n", "POUNCE_PARSE_BAD_VERSION"),
         (b"GET( / HTTP/1.1\r\nHost: x\r\n\r\n", "POUNCE_PARSE_BAD_METHOD"),
         (b"GET /foo\x00 HTTP/1.1\r\nHost: x\r\n\r\n", "POUNCE_PARSE_BAD_TARGET"),
+        (b"GET /\x80 HTTP/1.1\r\nHost: x\r\n\r\n", "POUNCE_PARSE_BAD_TARGET"),
+        (b"GET /\xff HTTP/1.1\r\nHost: x\r\n\r\n", "POUNCE_PARSE_BAD_TARGET"),
+        (
+            b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: " + b"1" * 21 + b"\r\n\r\n",
+            "POUNCE_PARSE_BAD_CONTENT_LENGTH",
+        ),
     ],
 )
 def test_rejects_strict_cases(raw: bytes, code: str) -> None:
@@ -87,6 +93,39 @@ def test_query_method_token_accepted() -> None:
     parsed = parse_request_head(b"QUERY /catalog HTTP/1.1\r\nHost: example.test\r\n\r\n")
     assert parsed is not None
     assert parsed.request.method == b"QUERY"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            b"GET / HTTP/1.1\r\nHost: example.test\r\nX-Foo:   bar\r\n\r\n",
+            b"bar",
+        ),
+        (
+            b"GET / HTTP/1.1\r\nHost: example.test\r\nX-Foo: \tbar\t\r\n\r\n",
+            b"bar",
+        ),
+        (
+            b"GET / HTTP/1.1\r\nHost: example.test\r\nX-Foo:\tbar\t\r\n\r\n",
+            b"bar",
+        ),
+    ],
+)
+def test_header_values_strip_leading_and_trailing_ows(raw: bytes, expected: bytes) -> None:
+    parsed = parse_request_head(raw)
+    assert parsed is not None
+    headers = dict(parsed.request.headers)
+    assert headers[b"x-foo"] == expected
+
+
+def test_twenty_digit_content_length_accepted() -> None:
+    digits = b"1" * 20
+    parsed = parse_request_head(
+        b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: " + digits + b"\r\n\r\n"
+    )
+    assert parsed is not None
+    assert parsed.content_length == int(digits)
 
 
 def test_max_headers_enforced_during_pass() -> None:

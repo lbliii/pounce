@@ -350,6 +350,32 @@ _CONFORMANCE_CASES: list[tuple[str, bytes, bytes, bytes | None]] = [
         b"400",
         b"POUNCE_PARSE_BAD_HEADER_VALUE",
     ),
+    (
+        "header-ows-extra-spaces",
+        b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Foo:   bar\r\nConnection: close\r\n\r\n",
+        b"200",
+        None,
+    ),
+    (
+        "header-ows-tab",
+        b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Foo: \tbar\t\r\nConnection: close\r\n\r\n",
+        b"200",
+        None,
+    ),
+    (
+        "target-obs-text",
+        b"GET /\x80 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        b"400",
+        b"POUNCE_PARSE_BAD_TARGET",
+    ),
+    (
+        "cl-21-digits",
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: "
+        + b"1" * 21
+        + b"\r\nConnection: close\r\n\r\n",
+        b"400",
+        b"POUNCE_PARSE_BAD_CONTENT_LENGTH",
+    ),
 ]
 
 

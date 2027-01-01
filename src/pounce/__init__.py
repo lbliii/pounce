@@ -35,20 +35,10 @@ Part of the Bengal ecosystem:
 # PEP 703: Declare this module as free-threading safe
 _Py_mod_gil = 0
 
-from importlib.metadata import PackageNotFoundError  # noqa: E402
-from importlib.metadata import version as _get_pkg_version  # noqa: E402
-
-try:
-    __version__ = _get_pkg_version("bengal-pounce")
-except PackageNotFoundError:
-    # Frozen bundles often omit dist-info unless the PyInstaller hook copied
-    # it. The shipped fallback matches pyproject.toml; tests keep them aligned.
-    from pounce.version import __version__ as _baked_version
-
-    __version__ = _baked_version
-
+import sys  # noqa: E402
 from collections.abc import Callable  # noqa: E402
-from typing import Any, TypedDict, Unpack, overload  # noqa: E402
+from types import ModuleType  # noqa: E402
+from typing import TYPE_CHECKING, Any, TypedDict, Unpack, overload  # noqa: E402
 
 from pounce._errors import (  # noqa: E402
     LifespanError,
@@ -67,10 +57,6 @@ from pounce._static import StaticFiles, create_static_handler  # noqa: E402
 from pounce._types import ASGIApp, Receive, Scope, Send  # noqa: E402
 from pounce.config import ServerConfig  # noqa: E402
 from pounce.display import DisplayConfig  # noqa: E402
-
-# ASGIApp, Middleware, and Response are already bound. embedded.py imports
-# them from this package while this module is still initializing.
-from pounce.embedded import EmbeddedServer, embedded  # noqa: E402
 from pounce.lifecycle import (  # noqa: E402
     BufferedCollector,
     ClientDisconnected,
@@ -83,6 +69,75 @@ from pounce.lifecycle import (  # noqa: E402
     RequestStarted,
     ResponseCompleted,
 )
+
+if TYPE_CHECKING:
+    # Bound lazily by ``__getattr__`` so ``import pounce`` skips metadata and
+    # the server stack. Type checkers still see the public names.
+    from pounce.embedded import EmbeddedServer as EmbeddedServer
+    from pounce.embedded import embedded as embedded
+
+    __version__: str
+
+
+def _load_version() -> str:
+    """Return the installed distribution version, or the baked fallback."""
+    from importlib.metadata import PackageNotFoundError
+    from importlib.metadata import version as _get_pkg_version
+
+    try:
+        return _get_pkg_version("bengal-pounce")
+    except PackageNotFoundError:
+        # Frozen bundles often omit dist-info unless the PyInstaller hook copied
+        # it. The shipped fallback matches pyproject.toml; tests keep them aligned.
+        from pounce.version import __version__ as _baked_version
+
+        return _baked_version
+
+
+def _load_embedded() -> Any:
+    """Import the embedded helper and keep it bound as ``pounce.embedded``."""
+    cached = globals().get("_embedded_fn")
+    if cached is not None:
+        globals()["embedded"] = cached
+        return cached
+    from pounce.embedded import EmbeddedServer, embedded
+
+    globals()["_embedded_fn"] = embedded
+    globals()["EmbeddedServer"] = EmbeddedServer
+    # ``from pounce.embedded import ...`` binds the submodule on this package.
+    # The public name stays the helper function.
+    globals()["embedded"] = embedded
+    return embedded
+
+
+def __getattr__(name: str) -> Any:
+    """Load ``__version__`` and the embedded server on first access (PEP 562)."""
+    if name == "__version__":
+        version = _load_version()
+        globals()["__version__"] = version
+        return version
+    if name == "EmbeddedServer":
+        _load_embedded()
+        return globals()["EmbeddedServer"]
+    if name == "embedded":
+        return _load_embedded()
+    raise AttributeError(f"The pounce module {__name__!r} has no attribute {name!r}.")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__, "EmbeddedServer", "embedded", "__version__"})
+
+
+class _PounceModule(ModuleType):
+    """Keep ``pounce.embedded`` as the helper even after the submodule loads."""
+
+    def __getattribute__(self, name: str) -> Any:
+        if name == "embedded":
+            return _load_embedded()
+        return ModuleType.__getattribute__(self, name)
+
+
+sys.modules[__name__].__class__ = _PounceModule
 
 
 class ServerConfigKwargs(TypedDict, total=False):

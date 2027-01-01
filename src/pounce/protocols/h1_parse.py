@@ -41,10 +41,10 @@ _COMMON_METHODS: Final = frozenset(
 )
 _METHOD_RE: Final = re.compile(rb"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
 # One C-level syntax check for the whole head, including the CRLFCRLF terminator.
-# Field values allow HTAB, SP, VCHAR, and obs-text. Targets reject SP, CTL, DEL.
+# Field values allow HTAB, SP, VCHAR, and obs-text. Targets are VCHAR (RFC 9112).
 _HEAD_RE: Final = re.compile(
     _TCHAR
-    + rb"+ [^ \x00-\x1f\x7f]+ HTTP/1\.[01]"
+    + rb"+ [\x21-\x7e]+ HTTP/1\.[01]"
     + rb"(?:\r\n"
     + _TCHAR
     + rb"+:[ \t]*[\x09\x20-\x7e\x80-\xff]*)*"
@@ -54,7 +54,8 @@ _TCHAR_BYTES: Final = (
     b"!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 )
 _VALUE_OK: Final = bytes((0x09, *range(0x20, 0x7F), *range(0x80, 0x100)))
-_TARGET_BAD: Final = bytes((*range(0x20), 0x7F))
+_TARGET_BAD: Final = bytes((*range(0x20), *range(0x7F, 0x100)))
+_MAX_CONTENT_LENGTH_DIGITS: Final = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +109,7 @@ def _parse_content_length(value: bytes, current: int) -> int:
             "Negative Content-Length",
             code="POUNCE_PARSE_NEGATIVE_CONTENT_LENGTH",
         )
-    if not cl_value or not cl_value.isdigit():
+    if not cl_value or len(cl_value) > _MAX_CONTENT_LENGTH_DIGITS or not cl_value.isdigit():
         raise ParseError(
             "Invalid Content-Length value",
             code="POUNCE_PARSE_BAD_CONTENT_LENGTH",
@@ -271,7 +272,9 @@ def _parse_validated_head(head: bytes, *, max_headers: int) -> tuple[RequestRece
         name, sep, value = line.partition(_COLON_SPACE)
         if not sep:
             name, _sep, value = line.partition(_COLON)
-            value = value.lstrip(b" \t")
+        # RFC 9110 §5.5: exclude leading and trailing SP/HTAB from the field value.
+        # partition(_COLON_SPACE) consumes only the first SP after the colon.
+        value = value.lstrip(b" \t")
         if value.endswith((b" ", b"\t")):
             value = value.rstrip(b" \t")
         name_lower = name.lower()

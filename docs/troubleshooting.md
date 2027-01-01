@@ -122,7 +122,7 @@ or binary garbage.
 
 ### POUNCE_PARSE_BAD_TARGET
 The request target contains characters that are not valid per RFC 3986.
-**Cause:** unencoded spaces, control bytes, or non-UTF-8 in the URL.
+**Cause:** unencoded spaces, control bytes, bytes outside VCHAR, or non-UTF-8 in the URL.
 **Do:** URL-encode the path on the client side.
 
 ### POUNCE_PARSE_BAD_VERSION
@@ -180,8 +180,8 @@ is a request-smuggling / routing-desync vector for host-based routing.
 **Do:** pounce always rejects (both worker paths). Investigate the upstream.
 
 ### POUNCE_PARSE_BAD_CONTENT_LENGTH
-`Content-Length` is not `1*DIGIT` after optional leading or trailing whitespace.
-**Cause:** client bug; hex, signs, underscores, or other non-digit values.
+`Content-Length` is not `1*DIGIT` after optional leading or trailing whitespace, or it has more than 20 digits.
+**Cause:** client bug; hex, signs, underscores, oversized digit strings, or other non-digit values.
 **Do:** fix the client.
 
 ### POUNCE_PARSE_NEGATIVE_CONTENT_LENGTH
