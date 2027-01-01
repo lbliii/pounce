@@ -23,7 +23,12 @@ from pounce._timeouts import drain_with_timeout, receive_with_timeout
 from pounce._timing import ServerTiming
 from pounce._types import Receive, Send
 from pounce.asgi._scope import build_base_scope
-from pounce.asgi.bridge import SendState, _sanitize_headers, is_streaming_response
+from pounce.asgi.bridge import (
+    SendState,
+    _sanitize_headers,
+    append_request_id_if_absent,
+    is_streaming_response,
+)
 from pounce.config import ServerConfig
 from pounce.protocols._base import RequestReceived
 
@@ -205,8 +210,7 @@ def create_h2_send(
             state.status = status
 
             # Inject X-Request-ID response header
-            if request_id is not None:
-                headers.append((b"x-request-id", request_id.encode("latin-1")))
+            append_request_id_if_absent(headers, request_id)
 
             # Defense-in-depth: strip CR/LF from header values
             headers = _sanitize_headers(headers)

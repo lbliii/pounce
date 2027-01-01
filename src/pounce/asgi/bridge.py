@@ -71,6 +71,24 @@ def _ensure_connection_close(
     return kept
 
 
+def append_request_id_if_absent(
+    headers: list[tuple[bytes, bytes]],
+    request_id: str | None,
+) -> None:
+    """Append ``x-request-id`` unless the application already set one.
+
+    Header names are compared case-insensitively. When the app already
+    supplied the header, the application value is kept so the H1, H2, H3,
+    and sync response paths do not emit a duplicate ``x-request-id``.
+    """
+    if not request_id:
+        return
+    for name, _value in headers:
+        if name.lower() == b"x-request-id":
+            return
+    headers.append((b"x-request-id", request_id.encode("latin-1")))
+
+
 def is_streaming_response(headers: list[tuple[bytes, bytes]]) -> bool:
     """Return True when a response is long-lived streaming (SSE or chunked).
 
@@ -490,8 +508,7 @@ def create_send(
             ]
 
             # Inject X-Request-ID response header for request tracing
-            if request_id is not None:
-                headers.append((b"x-request-id", request_id.encode("latin-1")))
+            append_request_id_if_absent(headers, request_id)
 
             # Defense-in-depth: strip CR/LF from header values to prevent
             # header injection attacks from ASGI apps.  h11 also validates,

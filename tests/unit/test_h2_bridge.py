@@ -311,6 +311,24 @@ class TestCreateH2Send:
         header_dict = dict(headers)
         assert header_dict.get(b"x-request-id") == b"req-42"
 
+    async def test_request_id_not_duplicated_when_app_sets_one(self) -> None:
+        h2 = _MockH2Connection()
+        writer = _MockWriter()
+        state = SendState()
+        send = create_h2_send(h2, stream_id=1, writer=writer, state=state, request_id="req-42")
+
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"X-Request-ID", b"app-owned-id")],
+            }
+        )
+
+        _, _, headers = h2.sent_headers[0]
+        request_ids = [value for name, value in headers if name.lower() == b"x-request-id"]
+        assert request_ids == [b"app-owned-id"]
+
     async def test_compression_applied(self) -> None:
         h2 = _MockH2Connection()
         writer = _MockWriter()

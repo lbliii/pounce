@@ -22,6 +22,7 @@ import mimetypes
 import os
 import secrets
 import stat as stat_mod
+import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -179,7 +180,7 @@ class StaticFiles:
 
     """
 
-    __slots__ = ("_app", "_mounts", "_stat_cache", "_stat_cache_max")
+    __slots__ = ("_app", "_mounts", "_stat_cache", "_stat_cache_lock", "_stat_cache_max")
 
     def __init__(
         self,
@@ -200,16 +201,18 @@ class StaticFiles:
         # only when at least one mount sets ``stat_cache``; the bound is the
         # largest configured ``stat_cache_size`` across cache-enabled mounts.
         # Keyed on (normalized url_path, accept_encoding) -> validated
-        # StaticFile; an OrderedDict gives O(1) LRU move/evict. The cache is
-        # NOT thread-safe by itself, so a single event loop owns it per worker;
-        # cross-thread sharing is avoided because each Worker builds its own
-        # handler instance.
+        # StaticFile; an OrderedDict gives O(1) LRU move/evict. Server wraps a
+        # single StaticFiles instance that worker threads share on 3.14t, so
+        # OrderedDict mutations are guarded by ``_stat_cache_lock``. ``os.stat``
+        # revalidation stays outside the lock.
         cache_mounts = [m for m in self._mounts if m.stat_cache]
         if cache_mounts:
             self._stat_cache: OrderedDict[tuple[str, bytes], StaticFile] | None = OrderedDict()
+            self._stat_cache_lock: threading.Lock | None = threading.Lock()
             self._stat_cache_max = max(1, max(m.stat_cache_size for m in cache_mounts))
         else:
             self._stat_cache = None
+            self._stat_cache_lock = None
             self._stat_cache_max = 0
 
     def _prepare_mounts(self, mounts: list[StaticMount]) -> list[StaticMount]:
@@ -375,22 +378,32 @@ class StaticFiles:
             return self._resolve_file_uncached(url_path, accept_encoding)
 
         cache = self._stat_cache
+        lock = self._stat_cache_lock
+        assert lock is not None
         key = (os.path.normpath(url_path), accept_encoding or b"")
-        cached = cache.get(key)
+        with lock:
+            cached = cache.get(key)
         if cached is not None:
-            # Single stat() on the validated path. mtime+size unchanged means
-            # the cached metadata (and its security verdict) still holds.
+            # Single stat() outside the lock on the validated path. mtime+size
+            # unchanged means the cached metadata (and its security verdict)
+            # still holds.
             try:
                 st = cached.path.stat()
             except OSError:
                 # File vanished/unreadable since caching — drop and re-resolve.
-                cache.pop(key, None)
+                with lock:
+                    if cache.get(key) is cached:
+                        cache.pop(key, None)
             else:
                 if st.st_mtime == cached.mtime and st.st_size == cached.size:
-                    cache.move_to_end(key)
+                    with lock:
+                        if key in cache:
+                            cache.move_to_end(key)
                     return cached
                 # Changed on disk (rebuild) — invalidate and re-resolve fully.
-                cache.pop(key, None)
+                with lock:
+                    if cache.get(key) is cached:
+                        cache.pop(key, None)
 
         resolved = self._resolve_file_uncached(url_path, accept_encoding)
         if resolved is not None and resolved.encoding is None and self._mount_caches(url_path):
@@ -402,10 +415,11 @@ class StaticFiles:
             # so revalidation is correct. Only fully validated entries reach
             # here, so caching never bypasses the traversal/symlink/hidden-file
             # checks.
-            cache[key] = resolved
-            cache.move_to_end(key)
-            while len(cache) > self._stat_cache_max:
-                cache.popitem(last=False)
+            with lock:
+                cache[key] = resolved
+                cache.move_to_end(key)
+                while len(cache) > self._stat_cache_max:
+                    cache.popitem(last=False)
         return resolved
 
     def _mount_caches(self, url_path: str) -> bool:
