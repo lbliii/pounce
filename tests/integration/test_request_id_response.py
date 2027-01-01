@@ -67,6 +67,20 @@ async def _app_omits_request_id(scope: Scope, receive: Receive, send: Send) -> N
     await send({"type": "http.response.body", "body": body})
 
 
+@with_lifespan
+async def _app_request_id_by_path(scope: Scope, receive: Receive, send: Send) -> None:
+    await receive()
+    body = b"ok"
+    headers = [
+        (b"content-type", b"text/plain"),
+        (b"content-length", str(len(body)).encode()),
+    ]
+    if scope["path"] == "/keep":
+        headers.append((b"X-Request-ID", _APP_REQUEST_ID))
+    await send({"type": "http.response.start", "status": 200, "headers": headers})
+    await send({"type": "http.response.body", "body": body})
+
+
 def _h1_request_ids(raw: bytes) -> list[bytes]:
     head, _, _ = raw.partition(b"\r\n\r\n")
     values: list[bytes] = []
@@ -150,8 +164,8 @@ def _h2_ssl_context() -> ssl.SSLContext:
     return context
 
 
-def _h2_get(host: str, port: int) -> tuple[int, list[tuple[bytes, bytes]]]:
-    """GET / over TLS+HTTP/2 and return status plus the raw header list."""
+def _h2_get(host: str, port: int, path: str = "/") -> tuple[int, list[tuple[bytes, bytes]]]:
+    """GET ``path`` over TLS+HTTP/2 and return status plus the raw header list."""
     ssl_context = _h2_ssl_context()
     last_error: Exception | None = None
     for _ in range(8):
@@ -173,7 +187,7 @@ def _h2_get(host: str, port: int) -> tuple[int, list[tuple[bytes, bytes]]]:
                 stream_id,
                 [
                     (":method", "GET"),
-                    (":path", "/"),
+                    (":path", path),
                     (":authority", f"{host}:{port}"),
                     (":scheme", "https"),
                 ],
@@ -260,34 +274,25 @@ def test_sync_worker_injects_request_id_when_absent() -> None:
 
 
 @pytest.mark.skipif(not is_h2_available(), reason="h2 extra is not installed")
-def test_h2_bridge_keeps_single_app_request_id(tmp_path: Path) -> None:
-    """H2 bridge emits one ``x-request-id`` when the app already set it."""
+def test_h2_bridge_request_id_header(tmp_path: Path) -> None:
+    """H2 bridge keeps one ``x-request-id``, whether the app set it or not.
+
+    Both cases share one TLS server. Starting a second TLS TestServer in the
+    same process has closed the follow-up connection on macOS CI.
+    """
     cert_file, key_file = _generate_tls_files(tmp_path)
     with TestServer(
-        _app_sets_request_id,
+        _app_request_id_by_path,
         worker_mode="async",
         ssl_certfile=str(cert_file),
         ssl_keyfile=str(key_file),
     ) as server:
-        status, headers = _h2_get(server.host, server.port)
+        keep_status, keep_headers = _h2_get(server.host, server.port, "/keep")
+        inject_status, inject_headers = _h2_get(server.host, server.port, "/inject")
 
-    assert status == 200
-    assert _header_values(headers, b"x-request-id") == [_APP_REQUEST_ID]
-
-
-@pytest.mark.skipif(not is_h2_available(), reason="h2 extra is not installed")
-def test_h2_bridge_injects_request_id_when_absent(tmp_path: Path) -> None:
-    """H2 bridge still injects ``x-request-id`` when the app omitted it."""
-    cert_file, key_file = _generate_tls_files(tmp_path)
-    with TestServer(
-        _app_omits_request_id,
-        worker_mode="async",
-        ssl_certfile=str(cert_file),
-        ssl_keyfile=str(key_file),
-    ) as server:
-        status, headers = _h2_get(server.host, server.port)
-
-    ids = _header_values(headers, b"x-request-id")
-    assert status == 200
-    assert len(ids) == 1
-    assert ids[0]
+    assert keep_status == 200
+    assert _header_values(keep_headers, b"x-request-id") == [_APP_REQUEST_ID]
+    injected = _header_values(inject_headers, b"x-request-id")
+    assert inject_status == 200
+    assert len(injected) == 1
+    assert injected[0]
