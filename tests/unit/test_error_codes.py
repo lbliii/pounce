@@ -78,12 +78,10 @@ ALL_SITES = _collect_raise_sites()
 
 def test_expected_site_count() -> None:
     """Keep count stable so accidentally-added raise sites trigger review."""
-    # 24 from Sprint 1 (docs/plans/vibe-coding-epic.md), 1 for the
-    # duplicate-Host rejection added in _fast_h1 (issue #119), and 2
-    # fail-loud worker-startup sites (issue #245). Shared HTTP/1.1 header
-    # policy now raises POUNCE_PARSE_HEADERS_TOO_LARGE from one site.
-    assert len(ALL_SITES) == 28, (
-        f"Found {len(ALL_SITES)} pounce-error raise sites; expected 28. "
+    # Shared HTTP/1.1 request-head parser raise sites, plus the rest of
+    # the runtime ParseError/WorkerError sites.
+    assert len(ALL_SITES) == 38, (
+        f"Found {len(ALL_SITES)} pounce-error raise sites; expected 38. "
         f"If this changed intentionally, update this test."
     )
 
@@ -144,6 +142,9 @@ def test_codes_unique_per_class() -> None:
     # Explicit allowlist of deliberately-shared codes.
     allowed_shares: set[tuple[str, str]] = {
         ("ParseError", "POUNCE_PARSE_MALFORMED_REQUEST_LINE"),
+        ("ParseError", "POUNCE_PARSE_H11_REJECTED"),
+        ("ParseError", "POUNCE_PARSE_BAD_HEADER_LINE"),
+        ("ParseError", "POUNCE_PARSE_BAD_HEADER_NAME"),
         ("WorkerError", "POUNCE_WORKER_STARTUP_FAILED"),
     }
 

@@ -127,7 +127,7 @@ QUIC datagram path and has separate lifecycle and parity caveats.
 
 | Handler | Protocol | Module |
 |---|---|---|
-| `H1Protocol` | HTTP/1.1 (h11) | `protocols/h1.py` |
+| `H1Protocol` | HTTP/1.1 (`h1_parse` heads, h11 bodies/responses) | `protocols/h1.py` |
 | `H2Protocol` | HTTP/2 (h2) | `protocols/h2.py` |
 | HTTP/3 integration | HTTP/3 (bengal-zoomies) | `protocols/h3.py`, `_h3_handler.py`, `asgi/h3_bridge.py` |
 | `WSProtocol` | WebSocket (wsproto) | `protocols/ws.py` |

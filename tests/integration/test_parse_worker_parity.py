@@ -1,8 +1,8 @@
 """Parse-policy parity across async and sync workers.
 
-The default single worker is async (h11). Multi-worker ``worker_mode='sync'``
-uses the fast parser. Both must reject the same smuggling and limit cases
-with the same status, error code, and connection close.
+The default single worker is async. Multi-worker ``worker_mode='sync'``
+uses the same request-head parser. Every worker type must reject the same
+smuggling and limit cases with the same status, error code, and connection close.
 
 ``TestServer`` forces ``workers=1``, which always takes the single async
 path, so these tests start ``Server`` directly.
@@ -198,3 +198,114 @@ def test_oversized_headers_rejected_on_every_worker(server_kwargs: dict[str, obj
     assert response.startswith(b"HTTP/1.1 400"), response[:80]
     assert _header_value(response, b"x-pounce-error-code") == b"POUNCE_PARSE_HEADERS_TOO_LARGE"
     assert closed, "header-size rejection must close the connection"
+
+
+# Shared conformance table: every worker type must agree on status and code.
+_CONFORMANCE_CASES: list[tuple[str, bytes, bytes, bytes | None]] = [
+    (
+        "simple-get",
+        b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        b"200",
+        None,
+    ),
+    (
+        "post-content-length",
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello",
+        b"200",
+        None,
+    ),
+    (
+        "no-colon",
+        b"GET / HTTP/1.1\r\nHost: localhost\r\nBadHeader\r\nConnection: close\r\n\r\n",
+        b"400",
+        b"POUNCE_PARSE_BAD_HEADER_LINE",
+    ),
+    (
+        "obs-fold",
+        b"GET / HTTP/1.1\r\nHost: localhost\r\n X-Fold: yes\r\nConnection: close\r\n\r\n",
+        b"400",
+        b"POUNCE_PARSE_OBS_FOLD",
+    ),
+    (
+        "space-before-colon",
+        b"GET / HTTP/1.1\r\nHost : localhost\r\nConnection: close\r\n\r\n",
+        b"400",
+        b"POUNCE_PARSE_BAD_HEADER_NAME",
+    ),
+    (
+        "missing-host",
+        b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n",
+        b"400",
+        b"POUNCE_PARSE_MISSING_HOST",
+    ),
+    (
+        "cl-plus",
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: +5\r\nConnection: close\r\n\r\nhello",
+        b"400",
+        b"POUNCE_PARSE_BAD_CONTENT_LENGTH",
+    ),
+    (
+        "cl-underscore",
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1_0\r\nConnection: close\r\n\r\nxxxxxxxxxx",
+        b"400",
+        b"POUNCE_PARSE_BAD_CONTENT_LENGTH",
+    ),
+    (
+        "cl-spaces",
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length:  5 \r\nConnection: close\r\n\r\nhello",
+        b"400",
+        b"POUNCE_PARSE_BAD_CONTENT_LENGTH",
+    ),
+    (
+        "cl-empty",
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length:\r\nConnection: close\r\n\r\n",
+        b"400",
+        b"POUNCE_PARSE_BAD_CONTENT_LENGTH",
+    ),
+    (
+        "cl-negative",
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: -5\r\nConnection: close\r\n\r\n",
+        b"400",
+        b"POUNCE_PARSE_NEGATIVE_CONTENT_LENGTH",
+    ),
+    (
+        "duplicate-cl-differing",
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\nContent-Length: 6\r\nConnection: close\r\n\r\nhello!",
+        b"400",
+        b"POUNCE_PARSE_DUPLICATE_CONTENT_LENGTH",
+    ),
+    (
+        "cl-te",
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nhello",
+        b"400",
+        b"POUNCE_PARSE_SMUGGLING_CL_TE",
+    ),
+    (
+        "te-final-not-chunked",
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked, gzip\r\nConnection: close\r\n\r\n",
+        b"400",
+        b"POUNCE_PARSE_BAD_TRANSFER_ENCODING",
+    ),
+    (
+        "duplicate-host",
+        b"GET / HTTP/1.1\r\nHost: a.example\r\nHost: b.example\r\nConnection: close\r\n\r\n",
+        b"400",
+        b"POUNCE_PARSE_DUPLICATE_HOST",
+    ),
+    (
+        "ctl-in-value",
+        b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Bad: a\x01b\r\nConnection: close\r\n\r\n",
+        b"400",
+        b"POUNCE_PARSE_BAD_HEADER_VALUE",
+    ),
+]
+
+
+@pytest.mark.parametrize("server_kwargs", _WORKER_CASES)
+def test_conformance_table_matches_on_every_worker(server_kwargs: dict[str, object]) -> None:
+    with _serve(_ok_app, **server_kwargs) as addr:
+        for case_id, raw, status, code in _CONFORMANCE_CASES:
+            response, _closed = _exchange(addr, raw)
+            assert response.startswith(b"HTTP/1.1 " + status), (case_id, response[:80])
+            if code is not None:
+                assert _header_value(response, b"x-pounce-error-code") == code, case_id

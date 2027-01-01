@@ -13,40 +13,31 @@ nav_title: "HTTP/1.1"
 
 ## Overview
 
-HTTP/1.1 is Pounce's default and only required protocol. Two parsers are used depending on
-the worker mode:
+HTTP/1.1 is Pounce's default and only required protocol. Every worker parses
+the request head with the built-in parser in `pounce.protocols.h1_parse`.
+h11 still frames request bodies (including chunked decoding on async workers)
+and serializes responses.
 
-| Parser | Type | Worker | Speed |
-|--------|------|--------|-------|
-| h11 | Pure Python | Async workers | ~22 µs/req |
-| Built-in fast parser | Pure Python | Sync workers | ~3 µs/req |
+## Built-in request-head parser
 
-The sync worker hot path automatically uses the fast built-in parser (`_fast_h1.py`) for
-simple request-response handling. Complex requests (chunked bodies, trailer headers) fall
-through to h11.
-
-## h11 Backend
-
-The async worker parser. Pure Python, no compilation needed:
-
-```python
-import pounce
-
-pounce.run("myapp:app")
-```
-
-h11 is a state-machine-based HTTP/1.1 parser. It's well-tested, handles edge cases correctly, and is easy to debug.
-
-## Fast Built-in Parser
-
-The sync worker hot path uses a custom parser measured around ~3 µs/req on the
-local parser microbenchmark, with tested safety checks:
+The shared parser does one pass over the header block and rejects malformed
+input with a `POUNCE_PARSE_*` code:
 
 - Method-token validation (rejects malformed tokens; valid extension methods pass through)
-- Header size limits (16 KB, prevents exhaustion)
-- Null byte and control character injection detection
-- Duplicate Content-Length detection (request smuggling prevention)
-- Content-Length + Transfer-Encoding conflict detection
+- Control characters in the request target
+- Header lines with no colon, obs-fold, whitespace before the colon, bare CR/LF, non-token names, and CTL in values
+- `Content-Length` that is not `1*DIGIT`
+- Duplicate `Content-Length` and duplicate `Host`
+- Missing `Host` on HTTP/1.1
+- `Content-Length` together with `Transfer-Encoding`
+- `Transfer-Encoding` whose final coding is not `chunked`
+- `max_headers` and `max_header_size`
+
+## h11 after the head
+
+h11 remains the body and response state machine: Content-Length and chunked
+body decoding, `Expect: 100-continue`, keep-alive cycles, and response
+serialization. Request-head accept/reject decisions no longer go through h11.
 
 ## Extension Methods and `QUERY`
 
@@ -81,7 +72,7 @@ Pounce handles chunked transfer encoding transparently. When your ASGI app sends
 When a client sends an `Expect: 100-continue` request header, it withholds the
 request body until the server acknowledges with an interim `100 Continue`
 status line. Pounce emits that interim response before reading the body on both
-the async (h11) and sync (fast parser) HTTP/1.1 worker paths, so clients that
+the async and sync HTTP/1.1 worker paths, so clients that
 wait for it do not stall. This is HTTP/1.1 only; HTTP/2 and HTTP/3 use their own
 flow-control mechanisms instead.
 

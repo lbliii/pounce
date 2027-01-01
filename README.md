@@ -186,8 +186,9 @@ proxy’s buffering settings.
 
 ## Protocols and installation
 
-The base install includes `h11` and `milo-cli`. Async workers use h11 for
-HTTP/1.1 and sync workers use Pounce’s built-in parser. Install extras as needed,
+The base install includes `h11` and `milo-cli`. Every HTTP/1.1 worker parses
+request heads with Pounce’s built-in parser; h11 still frames bodies and
+serializes responses. Install extras as needed,
 for example `pip install 'bengal-pounce[h2]'`.
 
 | Capability | Package |

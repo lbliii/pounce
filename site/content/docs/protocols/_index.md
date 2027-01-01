@@ -15,7 +15,7 @@ cascade:
 nav_title: "Protocols"
 ---
 
-Pounce supports multiple protocols through a modular handler system. The core ships with HTTP/1.1 via h11. HTTP/2, HTTP/3, and WebSocket are optional extras with protocol-specific support boundaries.
+Pounce supports multiple protocols through a modular handler system. The core ships with HTTP/1.1: request heads use Pounce's built-in parser, and h11 frames bodies and serializes responses. HTTP/2, HTTP/3, and WebSocket are optional extras with protocol-specific support boundaries.
 TLS support is also optional and installs with `bengal-pounce[tls]`.
 
 :::{cards}
@@ -25,7 +25,7 @@ TLS support is also optional and installs with `bengal-pounce[tls]`.
 :::{card} HTTP/1.1
 :icon: arrow-right
 :link: ./http1
-:description: Default protocol - h11 (pure Python) plus sync-worker fast parser
+:description: Default protocol - shared request-head parser plus h11 body and response framing
 The foundation of Pounce's request handling.
 :::{/card}
 

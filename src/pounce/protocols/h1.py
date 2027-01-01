@@ -1,11 +1,10 @@
 """
-HTTP/1.1 protocol handler — sans-I/O wrapper around h11.
+HTTP/1.1 protocol handler — request heads from ``h1_parse``, h11 for the rest.
 
-Translates between raw bytes and typed ProtocolEvents. The worker feeds
-bytes in via receive_data() and reads serialized bytes out via send_response()
-and send_body().
-
-All state is per-connection, per-request-cycle. No shared mutable state.
+``h1_parse`` is the only request-head parser. h11 still owns request-body
+framing (Content-Length and chunked decoding), 100-continue detection,
+keep-alive/upgrade state, and response serialization. All state is
+per-connection, per-request-cycle. No shared mutable state.
 
 """
 
@@ -21,21 +20,20 @@ from pounce.protocols._base import (
     ProtocolEvent,
     RequestReceived,
 )
-from pounce.protocols.h1_policy import (
+from pounce.protocols.h1_parse import (
     DEFAULT_MAX_HEADER_SIZE,
     DEFAULT_MAX_HEADERS,
-    _enforce_header_block_size,
-    _validate_parsed_headers,
+    parse_request_head,
 )
 
 _CRLFCRLF = b"\r\n\r\n"
 
 
 class H1Protocol:
-    """HTTP/1.1 protocol handler backed by h11.
+    """HTTP/1.1 protocol handler.
 
-    Implements the ProtocolHandler contract. Each instance manages a single
-    TCP connection through one or more request-response cycles (keep-alive).
+    Request heads are parsed by :func:`parse_request_head`. h11 remains the
+    body and response state machine.
 
     Args:
         max_incomplete_event_size: Maximum bytes h11 will buffer for an
@@ -52,6 +50,7 @@ class H1Protocol:
         "_header_scan",
         "_max_header_size",
         "_max_headers",
+        "_parsed_request",
         "_pending_parse_error",
         "_scanning_headers",
     )
@@ -72,6 +71,7 @@ class H1Protocol:
         self._header_scan = bytearray()
         self._scanning_headers = True
         self._pending_parse_error: ParseError | None = None
+        self._parsed_request: RequestReceived | None = None
 
     # -- ProtocolHandler interface ------------------------------------------
 
@@ -86,7 +86,7 @@ class H1Protocol:
             List of protocol events parsed from the input.
 
         Raises:
-            ParseError: If h11 encounters malformed HTTP.
+            ParseError: If the request head is malformed.
             LimitError: If the request exceeds configured size limits.
 
         """
@@ -117,7 +117,7 @@ class H1Protocol:
             h11 needs more data or the cycle is paused.
 
         Raises:
-            ParseError: If h11 encounters malformed HTTP.
+            ParseError: If the request head is malformed.
 
         """
         events, _stopped = self.pull_events()
@@ -142,7 +142,7 @@ class H1Protocol:
         Never use ``receive_data(b"")`` to flush. Empty input is EOF.
 
         Raises:
-            ParseError: If h11 encounters malformed HTTP.
+            ParseError: If the request head is malformed.
 
         """
         events: list[ProtocolEvent] = []
@@ -166,16 +166,13 @@ class H1Protocol:
 
             match event:
                 case h11.Request():
-                    headers = tuple((name, value) for name, value in event.headers)
-                    self._validate_request_headers(headers)
-                    events.append(
-                        RequestReceived(
-                            method=event.method,
-                            target=event.target,
-                            headers=headers,
-                            http_version=event.http_version.decode("ascii"),
+                    parsed = self._parsed_request
+                    if parsed is None:
+                        raise ParseError(
+                            "Request head was not parsed before the body.",
+                            code="POUNCE_PARSE_H11_REJECTED",
                         )
-                    )
+                    events.append(parsed)
                 case h11.Data():
                     events.append(BodyReceived(data=event.data, more=True))
                 case h11.EndOfMessage():
@@ -306,6 +303,7 @@ class H1Protocol:
         self._conn.start_next_cycle()
         self._scanning_headers = True
         self._header_scan.clear()
+        self._parsed_request = None
         trailing, _closed = self._conn.trailing_data
         if trailing:
             # Pipelined bytes are already inside h11; scan them for the next
@@ -313,29 +311,24 @@ class H1Protocol:
             self._note_header_bytes(trailing)
 
     def _note_header_bytes(self, data: bytes) -> None:
-        """Track the current request head so ``max_header_size`` can be enforced."""
+        """Parse the current request head with the shared strict parser."""
         if not self._scanning_headers or self._pending_parse_error is not None:
             return
         self._header_scan.extend(data)
-        header_end = self._header_scan.find(_CRLFCRLF)
         try:
-            if header_end == -1:
-                _enforce_header_block_size(len(self._header_scan), self._max_header_size)
-                return
-            _enforce_header_block_size(header_end, self._max_header_size)
+            parsed = parse_request_head(
+                self._header_scan,
+                max_headers=self._max_headers,
+                max_header_size=self._max_header_size,
+            )
         except ParseError as exc:
             self._pending_parse_error = exc
             return
+        if parsed is None:
+            return
+        self._parsed_request = parsed.request
         self._scanning_headers = False
         self._header_scan.clear()
-
-    def _validate_request_headers(self, headers: tuple[tuple[bytes, bytes], ...]) -> None:
-        """Apply the shared header policy after h11 has parsed a request."""
-        try:
-            _validate_parsed_headers(headers, max_headers=self._max_headers)
-        except ParseError as exc:
-            self._pending_parse_error = exc
-            raise
 
     def _raise_pending_parse_error(self) -> None:
         """Raise a parse error recorded while scanning or validating headers."""

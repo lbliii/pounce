@@ -17,8 +17,8 @@ Do not open a public GitHub issue for a suspected vulnerability. Contact the mai
 
 ### Trust boundaries and attacker capabilities
 
-- **Untrusted clients.** Clients control request lines, headers, and bodies. Observed on e6eca95 on 127.0.0.1: duplicate Content-Length and duplicate Host were rejected with 400; header blocks over max_header_size were rejected; bodies over max_request_size were rejected with 413; stalled partial headers were closed after header_timeout; stalled partial bodies got 408 POUNCE_TIMEOUT_REQUEST_BODY.
-- **Request smuggling.** Thread (sync) workers rejected Content-Length plus Transfer-Encoding with POUNCE_PARSE_SMUGGLING_CL_TE. The single async worker answered it with 200 using chunked framing and served the trailing request as pipelined (tests/unit/test_security.py documents TE winning). The sync parser rejected 151 headers with POUNCE_PARSE_TOO_MANY_HEADERS; the async worker accepted them.
+- **Untrusted clients.** Clients control request lines, headers, and bodies. Every worker parses the request head with `pounce.protocols.h1_parse`. Duplicate Content-Length, duplicate Host, missing HTTP/1.1 Host, CL+TE, non-digit Content-Length, obs-fold, colon-less header lines, and CTL in field values are rejected with 400; header blocks over max_header_size and header counts over max_headers are rejected; bodies over max_request_size are rejected with 413; stalled partial headers are closed after header_timeout; stalled partial bodies get 408 POUNCE_TIMEOUT_REQUEST_BODY.
+- **Request smuggling.** Sync and async workers reject Content-Length plus Transfer-Encoding with POUNCE_PARSE_SMUGGLING_CL_TE and reject more than max_headers with POUNCE_PARSE_TOO_MANY_HEADERS.
 - **Static files.** Traversal attempts (../, encoded dots, encoded slashes, backslash) and a symlink to a file outside the mount returned 404 on both worker models.
 - **TLS.** TLS uses the tls extra; certificate and trust changes are security-relevant.
 - **Supply chain.** Releases publish from GitHub releases. Treat dependency and workflow changes as security-relevant.

@@ -159,8 +159,8 @@ hand-cut GitHub release works too, but you must tag `vX.Y.Z` exactly.
 - **No `type: ignore`.** Target is zero. Narrow the type or fix the code.
 - **No silent excepts.** S110 is enforced in CI. If you must swallow, log
   what and why in one line.
-- **Benchmarks for hot-path changes.** Touching `_fast_h1.py`, `sync_worker.py`,
-  or the protocol parsers needs a before/after from `pounce bench`.
+- **Benchmarks for hot-path changes.** Touching `h1_parse.py`, `_fast_h1.py`,
+  `sync_worker.py`, or the protocol parsers needs a before/after from `pounce bench`.
 - **Error messages say what to do next.** `hint=` is as important as the
   message itself.
 - **PR body explains *why*.** The diff explains *what*.
