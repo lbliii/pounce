@@ -16,7 +16,7 @@ Release notes for Pounce. Each release includes highlights, new features, bug fi
 
 ## Release notes by version
 
-- **0.11.x** · [0.11.2](/releases/0.11.2/) · [0.11.1](/releases/0.11.1/) · [0.11.0](/releases/0.11.0/)
+- **0.11.x** · [0.11.3](/releases/0.11.3/) · [0.11.2](/releases/0.11.2/) · [0.11.1](/releases/0.11.1/) · [0.11.0](/releases/0.11.0/)
 - **0.10.x** · [0.10.0](/releases/0.10.0/)
 - **0.9.x** · [0.9.3](/releases/0.9.3/) · [0.9.2](/releases/0.9.2/) · [0.9.1](/releases/0.9.1/) · [0.9.0](/releases/0.9.0/)
 - **0.8.x** · [0.8.2](/releases/0.8.2/) · [0.8.1](/releases/0.8.1/)
