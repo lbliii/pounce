@@ -427,6 +427,24 @@ class TestCreateH3Send:
         header_dict = dict(headers)
         assert header_dict.get(b"x-request-id") == b"abc-123"
 
+    async def test_request_id_not_duplicated_when_app_sets_one(self) -> None:
+        h3 = _MockH3Connection()
+        transmit = MagicMock()
+        state = SendState()
+        send = create_h3_send(h3, stream_id=0, transmit=transmit, state=state, request_id="abc-123")
+
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"X-Request-ID", b"app-owned-id")],
+            }
+        )
+
+        _, headers = h3.sent_headers[0]
+        request_ids = [value for name, value in headers if name.lower() == b"x-request-id"]
+        assert request_ids == [b"app-owned-id"]
+
     async def test_body_before_start_raises(self) -> None:
         h3 = _MockH3Connection()
         transmit = MagicMock()

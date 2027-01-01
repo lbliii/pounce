@@ -322,6 +322,78 @@ class TestQuicHandshakeIntegration:
         assert b"x-request-id" in response_headers
         assert response_body == b"hello-from-pounce"
 
+    @pytest.mark.asyncio
+    async def test_http3_keeps_single_app_request_id(
+        self,
+        tls_certs: tuple[bytes, bytes],
+    ) -> None:
+        """H3 bridge emits one ``x-request-id`` when the app already set it."""
+
+        async def app(scope: Any, receive: Any, send: Any) -> None:
+            if scope["type"] == "http":
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 200,
+                        "headers": [
+                            (b"content-type", b"text/plain"),
+                            (b"X-Request-ID", b"app-owned-id"),
+                        ],
+                    }
+                )
+                await send(
+                    {
+                        "type": "http.response.body",
+                        "body": b"hello-from-pounce",
+                    }
+                )
+
+        from zoomies.events import H3DataReceived, H3HeadersReceived, StreamDataReceived
+
+        protocol, transport = _build_protocol(tls_certs, app)
+        client_quic, client_h3 = _make_client()
+        client_addr = ("127.0.0.1", 5000)
+        server_addr = ("127.0.0.1", 4433)
+
+        ok = await _do_handshake(client_quic, protocol, transport, client_addr, server_addr)
+        assert ok
+
+        now = time.monotonic()
+        stream_id = 0
+        client_h3.send_headers(
+            stream_id,
+            [
+                (b":method", b"GET"),
+                (b":path", b"/hello"),
+                (b":scheme", b"https"),
+                (b":authority", b"localhost"),
+            ],
+            end_stream=True,
+        )
+
+        _shuttle_to_server(client_quic, protocol, client_addr, now=now)
+        await asyncio.sleep(0.2)
+
+        events = _shuttle_to_client(transport, client_quic, server_addr, now=now)
+        response_header_list: list[tuple[bytes, bytes]] | None = None
+        response_body = b""
+        for ev in events:
+            if isinstance(ev, StreamDataReceived):
+                for h3_ev in client_h3.handle_event(ev):
+                    if isinstance(h3_ev, H3HeadersReceived):
+                        response_header_list = list(h3_ev.headers)
+                    elif isinstance(h3_ev, H3DataReceived):
+                        response_body += h3_ev.data
+
+        assert response_header_list is not None, "No H3 response headers received"
+        request_ids = [
+            value for name, value in response_header_list if name.lower() == b"x-request-id"
+        ]
+        header_map = dict(response_header_list)
+        assert header_map[b":status"] == b"200"
+        assert request_ids == [b"app-owned-id"]
+        assert response_body == b"hello-from-pounce"
+
     @pytest.mark.issue(257)
     @pytest.mark.asyncio
     async def test_http3_query_method_and_body_reach_asgi(

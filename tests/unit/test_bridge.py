@@ -18,6 +18,7 @@ from pounce.asgi.bridge import (
     _EMPTY_BODY_MESSAGE,
     SendState,
     _sanitize_headers,
+    append_request_id_if_absent,
     build_scope,
     create_disconnect_receive,
     create_empty_receive,
@@ -248,6 +249,52 @@ class TestCreateSend:
         output = bytes(transport.data)
         assert b"200" in output
         assert b"hello" in output
+
+    @pytest.mark.asyncio
+    async def test_request_id_not_duplicated_when_app_sets_one(self):
+        proto = H1Protocol()
+        proto.receive_data(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+
+        transport = _FakeTransport()
+        send = create_send(proto, transport, SendState(), request_id="server-id")
+
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"text/plain"),
+                    (b"content-length", b"2"),
+                    (b"X-Request-ID", b"app-owned-id"),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": b"ok"})
+
+        output = bytes(transport.data).lower()
+        assert output.count(b"x-request-id:") == 1
+        assert b"app-owned-id" in output
+        assert b"server-id" not in output
+
+
+class TestAppendRequestIdIfAbsent:
+    """Shared helper used by every response bridge."""
+
+    def test_appends_when_absent(self):
+        headers: list[tuple[bytes, bytes]] = [(b"content-type", b"text/plain")]
+        append_request_id_if_absent(headers, "rid-1")
+        assert headers[-1] == (b"x-request-id", b"rid-1")
+
+    def test_keeps_existing_header_case_insensitive(self):
+        headers: list[tuple[bytes, bytes]] = [(b"X-Request-ID", b"app-owned-id")]
+        append_request_id_if_absent(headers, "rid-1")
+        assert headers == [(b"X-Request-ID", b"app-owned-id")]
+
+    def test_skips_when_request_id_missing(self):
+        headers: list[tuple[bytes, bytes]] = []
+        append_request_id_if_absent(headers, None)
+        append_request_id_if_absent(headers, "")
+        assert headers == []
 
     @pytest.mark.asyncio
     async def test_streaming_response(self):

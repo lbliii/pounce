@@ -49,7 +49,7 @@ from pounce._timing import elapsed_ms, monotonic_ns
 from pounce._types import ASGIApp
 from pounce.accept_distributor import CAPACITY_RESPONSE, ConnectionQueue
 from pounce.asgi import connection_peer, reset_connection_peer, set_connection_peer
-from pounce.asgi.bridge import is_streaming_response
+from pounce.asgi.bridge import append_request_id_if_absent, is_streaming_response
 from pounce.asgi.sync_bridge import StreamContinuation, call_asgi_sync
 from pounce.async_pool import AsyncPool, StreamingHandoff, WebSocketHandoff
 from pounce.config import ServerConfig
@@ -1160,8 +1160,7 @@ class SyncWorker:
             self._config,
             apply_min_size=False,
         )
-        if request_id:
-            headers.append((b"x-request-id", request_id.encode("latin-1")))
+        append_request_id_if_absent(headers, request_id)
         # Advertise dictionaries for matching paths (RFC 9842)
         if self._config.compression_dictionaries:
             headers.extend(

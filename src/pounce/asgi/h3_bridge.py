@@ -14,7 +14,12 @@ from pounce._headers import get_header
 from pounce._timeouts import receive_with_timeout
 from pounce._timing import ServerTiming
 from pounce._types import Receive, Send
-from pounce.asgi.bridge import SendState, _sanitize_headers, is_streaming_response
+from pounce.asgi.bridge import (
+    SendState,
+    _sanitize_headers,
+    append_request_id_if_absent,
+    is_streaming_response,
+)
 from pounce.config import ServerConfig
 
 if TYPE_CHECKING:
@@ -241,8 +246,7 @@ def create_h3_send(
             response_started = True
             state.response_started = True
             state.status = status
-            if request_id is not None:
-                headers.append((b"x-request-id", request_id.encode("latin-1")))
+            append_request_id_if_absent(headers, request_id)
 
             headers = _sanitize_headers(headers)
             state.streaming = is_streaming_response(headers)

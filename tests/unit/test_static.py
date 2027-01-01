@@ -4,6 +4,7 @@ Tests for static file serving.
 """
 
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -1181,3 +1182,39 @@ class TestStatCache:
         assert f.encoding == "gzip"
         # The negotiated variant response is NOT cached.
         assert ("/static/asset.css", b"gzip") not in handler._stat_cache
+
+    def test_concurrent_resolve_with_small_cache_is_thread_safe(self, cache_dir):
+        """Shared StaticFiles LRU must survive concurrent hits and eviction.
+
+        Server wraps one StaticFiles instance across worker threads on 3.14t.
+        A small ``stat_cache_size`` forces ``popitem`` to race ``move_to_end``
+        unless OrderedDict mutations are locked.
+        """
+        for i in range(32):
+            (cache_dir / f"f{i}.txt").write_text(str(i))
+        handler = self._handler(cache_dir, stat_cache=True, stat_cache_size=2)
+        handler._resolve_file("/static/f0.txt", None)
+        handler._resolve_file("/static/f1.txt", None)
+
+        errors: list[BaseException] = []
+        barrier = threading.Barrier(24)
+
+        def _worker(tid: int) -> None:
+            try:
+                barrier.wait()
+                for n in range(2000):
+                    path = f"/static/f{(tid + n) % 32}.txt"
+                    resolved = handler._resolve_file(path, None)
+                    assert resolved is not None
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_worker, args=(i,)) for i in range(24)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert errors == []
+        assert handler._stat_cache is not None
+        assert len(handler._stat_cache) <= 2
