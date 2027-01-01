@@ -63,21 +63,6 @@ def _is_obs_fold(raw: bytes) -> bool:
     return any(line[:1] in (b" ", b"\t") for line in lines[1:])
 
 
-def _content_length_has_ows(raw: bytes) -> bool:
-    head, _, _ = raw.partition(b"\r\n\r\n")
-    for line in head.split(b"\r\n")[1:]:
-        name, sep, value = line.partition(b":")
-        if sep and name.lower() == b"content-length" and value != value.strip(b" \t"):
-            return True
-        if (
-            sep
-            and name.lower() == b"content-length"
-            and (value.startswith(b" ") or value.endswith(b" "))
-        ):
-            return True
-    return False
-
-
 def _content_length_with_transfer_encoding(raw: bytes) -> bool:
     head, _, _ = raw.partition(b"\r\n\r\n")
     has_cl = False
