@@ -180,8 +180,8 @@ is a request-smuggling / routing-desync vector for host-based routing.
 **Do:** pounce always rejects (both worker paths). Investigate the upstream.
 
 ### POUNCE_PARSE_BAD_CONTENT_LENGTH
-`Content-Length` is not a valid non-negative integer.
-**Cause:** client bug; whitespace, hex, or signed values in the header.
+`Content-Length` is not `1*DIGIT` after optional leading or trailing whitespace.
+**Cause:** client bug; hex, signs, underscores, or other non-digit values.
 **Do:** fix the client.
 
 ### POUNCE_PARSE_NEGATIVE_CONTENT_LENGTH

@@ -46,10 +46,6 @@ def test_memoryview_and_incomplete() -> None:
             "POUNCE_PARSE_BAD_CONTENT_LENGTH",
         ),
         (
-            b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length:  5\r\n\r\nhello",
-            "POUNCE_PARSE_BAD_CONTENT_LENGTH",
-        ),
-        (
             b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length:\r\n\r\n",
             "POUNCE_PARSE_BAD_CONTENT_LENGTH",
         ),

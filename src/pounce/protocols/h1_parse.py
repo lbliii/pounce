@@ -13,6 +13,7 @@ specific ``POUNCE_PARSE_*`` code. Incomplete heads return ``None``.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -100,17 +101,77 @@ def _parse_content_length(value: bytes, current: int) -> int:
             "Duplicate Content-Length header",
             code="POUNCE_PARSE_DUPLICATE_CONTENT_LENGTH",
         )
-    if value.startswith(b"-") and value[1:].isdigit():
+    # RFC 9112 ignores leading/trailing OWS; RFC 9110 §8.6 then requires 1*DIGIT.
+    cl_value = value.strip(b" \t")
+    if cl_value.startswith(b"-") and cl_value[1:].isdigit():
         raise ParseError(
             "Negative Content-Length",
             code="POUNCE_PARSE_NEGATIVE_CONTENT_LENGTH",
         )
-    if not value.isdigit():
+    if not cl_value or not cl_value.isdigit():
         raise ParseError(
             "Invalid Content-Length value",
             code="POUNCE_PARSE_BAD_CONTENT_LENGTH",
         )
-    return int(value)
+    return int(cl_value)
+
+
+def _validate_parsed_headers(
+    headers: Sequence[tuple[bytes, bytes]],
+    *,
+    max_headers: int,
+) -> tuple[int, bool]:
+    """Apply framing and limit checks to an already parsed header list.
+
+    Runtime request parsing uses the single-pass head parser. This helper
+    keeps the historical policy entry point for tests.
+    """
+    if len(headers) > max_headers:
+        raise ParseError(
+            "Too many headers",
+            code="POUNCE_PARSE_TOO_MANY_HEADERS",
+            hint=f"Increase max_headers (current: {max_headers}).",
+        )
+
+    content_length = -1
+    transfer_count = 0
+    transfer_encoding: bytes | None = None
+    host_count = 0
+    for name, value in headers:
+        name_lower = name.lower()
+        if name_lower == _CONTENT_LENGTH:
+            content_length = _parse_content_length(value, content_length)
+        elif name_lower == _TRANSFER_ENCODING:
+            transfer_count += 1
+            transfer_encoding = value
+        elif name_lower == _HOST:
+            host_count += 1
+            if host_count > 1:
+                raise ParseError(
+                    "Duplicate Host header",
+                    code="POUNCE_PARSE_DUPLICATE_HOST",
+                )
+
+    chunked = False
+    if transfer_count:
+        if content_length >= 0:
+            raise ParseError(
+                "Content-Length with Transfer-Encoding",
+                code="POUNCE_PARSE_SMUGGLING_CL_TE",
+                hint="RFC 9112 forbids both headers on the same request.",
+            )
+        if (
+            transfer_count != 1
+            or transfer_encoding is None
+            or transfer_encoding.strip().lower() != _CHUNKED
+        ):
+            raise ParseError(
+                "Transfer-Encoding final coding is not chunked",
+                code="POUNCE_PARSE_BAD_TRANSFER_ENCODING",
+                hint="HTTP/1.1 request bodies need chunked as the final coding.",
+            )
+        chunked = True
+    return content_length, chunked
 
 
 def parse_request_head(

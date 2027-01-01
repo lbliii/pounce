@@ -20,12 +20,12 @@ from pounce.protocols.h1_parse import parse_request_head
 STRICTER_THAN_H11: tuple[tuple[str, str], ...] = (
     ("obs-fold", "RFC 9112 §5.2: a server MUST reject a request with obs-fold"),
     (
-        "content-length-ows",
-        "RFC 9110 §8.6: Content-Length is 1*DIGIT; surrounding whitespace is invalid",
-    ),
-    (
         "duplicate-content-length",
         "RFC 9110 §8.6: identical duplicate Content-Length may be combined; pounce rejects every duplicate",
+    ),
+    (
+        "content-length-with-transfer-encoding",
+        "RFC 9112 §6.1: a server ought to reject a message that has both Content-Length and Transfer-Encoding",
     ),
     ("http-1.2", "RFC 9112 §2.3: pounce accepts only HTTP/1.0 and HTTP/1.1 on this listener"),
     (
@@ -78,6 +78,22 @@ def _content_length_has_ows(raw: bytes) -> bool:
     return False
 
 
+def _content_length_with_transfer_encoding(raw: bytes) -> bool:
+    head, _, _ = raw.partition(b"\r\n\r\n")
+    has_cl = False
+    has_te = False
+    for line in head.split(b"\r\n")[1:]:
+        name, sep, _value = line.partition(b":")
+        if not sep:
+            continue
+        lowered = name.lower()
+        if lowered == b"content-length":
+            has_cl = True
+        elif lowered == b"transfer-encoding":
+            has_te = True
+    return has_cl and has_te
+
+
 def _duplicate_content_length(raw: bytes) -> bool:
     head, _, _ = raw.partition(b"\r\n\r\n")
     count = 0
@@ -112,7 +128,7 @@ def _bare_lf(raw: bytes) -> bool:
 def _allowlisted_stricter(raw: bytes) -> bool:
     return (
         _is_obs_fold(raw)
-        or _content_length_has_ows(raw)
+        or _content_length_with_transfer_encoding(raw)
         or _duplicate_content_length(raw)
         or _http_12(raw)
         or _ctl_in_field_value(raw)

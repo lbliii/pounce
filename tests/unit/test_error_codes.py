@@ -80,8 +80,8 @@ def test_expected_site_count() -> None:
     """Keep count stable so accidentally-added raise sites trigger review."""
     # Shared HTTP/1.1 request-head parser raise sites, plus the rest of
     # the runtime ParseError/WorkerError sites.
-    assert len(ALL_SITES) == 38, (
-        f"Found {len(ALL_SITES)} pounce-error raise sites; expected 38. "
+    assert len(ALL_SITES) == 42, (
+        f"Found {len(ALL_SITES)} pounce-error raise sites; expected 42. "
         f"If this changed intentionally, update this test."
     )
 
@@ -145,6 +145,10 @@ def test_codes_unique_per_class() -> None:
         ("ParseError", "POUNCE_PARSE_H11_REJECTED"),
         ("ParseError", "POUNCE_PARSE_BAD_HEADER_LINE"),
         ("ParseError", "POUNCE_PARSE_BAD_HEADER_NAME"),
+        ("ParseError", "POUNCE_PARSE_TOO_MANY_HEADERS"),
+        ("ParseError", "POUNCE_PARSE_SMUGGLING_CL_TE"),
+        ("ParseError", "POUNCE_PARSE_BAD_TRANSFER_ENCODING"),
+        ("ParseError", "POUNCE_PARSE_DUPLICATE_HOST"),
         ("WorkerError", "POUNCE_WORKER_STARTUP_FAILED"),
     }
 
