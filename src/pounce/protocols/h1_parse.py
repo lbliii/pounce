@@ -4,10 +4,10 @@ Every worker path — sync ``parse_request``, async ``H1Protocol``, and
 pipelined follow-ups — uses this module. Framing, token, Host, and limit
 checks live here so the two former parsers cannot disagree.
 
-The parser accepts ``bytes`` or ``memoryview``, finds the header block
-once, splits it once on CRLF, and partitions each header line. Incomplete
-heads return ``None``. Malformed heads raise ``ParseError`` with a literal
-``POUNCE_PARSE_*`` code.
+The happy path validates the whole header block with C-level scans
+(CR/LF counts and one precompiled regex), then splits once and
+partitions each line. A failed regex walks the lines only to choose the
+specific ``POUNCE_PARSE_*`` code. Incomplete heads return ``None``.
 """
 
 from __future__ import annotations
@@ -34,15 +34,24 @@ _TRANSFER_ENCODING: Final = b"transfer-encoding"
 _HOST: Final = b"host"
 _CHUNKED: Final = b"chunked"
 
-# RFC 9110 §5.6.2 tchar, plus DIGIT / ALPHA.
-_TCHAR_BYTES: Final = (
-    b"!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-)
+_TCHAR: Final = rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]"
 _COMMON_METHODS: Final = frozenset(
     (b"GET", b"POST", b"HEAD", b"PUT", b"DELETE", b"OPTIONS", b"PATCH")
 )
 _METHOD_RE: Final = re.compile(rb"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
-# Field values: HTAB, SP-~, obs-text. Target: no CTL and no DEL.
+# One C-level syntax check for the whole head, including the CRLFCRLF terminator.
+# Field values allow HTAB, SP, VCHAR, and obs-text. Targets reject SP, CTL, DEL.
+_HEAD_RE: Final = re.compile(
+    _TCHAR
+    + rb"+ [^ \x00-\x1f\x7f]+ HTTP/1\.[01]"
+    + rb"(?:\r\n"
+    + _TCHAR
+    + rb"+:[ \t]*[\x09\x20-\x7e\x80-\xff]*)*"
+    + rb"\r\n\r\n"
+)
+_TCHAR_BYTES: Final = (
+    b"!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+)
 _VALUE_OK: Final = bytes((0x09, *range(0x20, 0x7F), *range(0x80, 0x100)))
 _TARGET_BAD: Final = bytes((*range(0x20), 0x7F))
 
@@ -76,6 +85,12 @@ def _enforce_header_block_size(size: int, max_header_size: int) -> None:
             code="POUNCE_PARSE_HEADERS_TOO_LARGE",
             hint=f"Increase max_header_size (current: {max_header_size} bytes).",
         )
+
+
+def _crlf_block_ok(head: bytes) -> bool:
+    """Return True when every CR and LF in *head* belongs to a CRLF pair."""
+    pairs = head.count(_CRLF)
+    return head.count(b"\r") == pairs and head.count(b"\n") == pairs
 
 
 def _parse_content_length(value: bytes, current: int) -> int:
@@ -113,6 +128,34 @@ def parse_request_head(
     Raises:
         ParseError: The request head is malformed or exceeds a limit.
     """
+    parsed = read_request_head(
+        buf,
+        length,
+        max_headers=max_headers,
+        max_header_size=max_header_size,
+    )
+    if parsed is None:
+        return None
+    request, header_end, content_length, chunked = parsed
+    return ParsedRequestHead(
+        request=request,
+        header_end=header_end,
+        content_length=content_length,
+        chunked=chunked,
+    )
+
+
+def read_request_head(
+    buf: bytes | bytearray | memoryview,
+    length: int | None = None,
+    *,
+    max_headers: int = DEFAULT_MAX_HEADERS,
+    max_header_size: int = DEFAULT_MAX_HEADER_SIZE,
+) -> tuple[RequestReceived, int, int, bool] | None:
+    """Parse a request head and return ``(request, header_end, content_length, chunked)``.
+
+    Same validation as :func:`parse_request_head`, without the result dataclass.
+    """
     data = _as_bytes(buf, length)
     header_end = data.find(_CRLFCRLF)
     if header_end == -1:
@@ -120,27 +163,41 @@ def parse_request_head(
         return None
 
     _enforce_header_block_size(header_end, max_header_size)
-    return _parse_complete_head(
-        data,
-        header_end,
-        max_headers=max_headers,
+    request, content_length, chunked = _read_validated_head(
+        data, header_end, max_headers=max_headers
     )
+    return request, header_end, content_length, chunked
 
 
-def _parse_complete_head(
+def _read_validated_head(
     data: bytes,
     header_end: int,
     *,
     max_headers: int,
-) -> ParsedRequestHead:
-    """Parse a header block that already ends at *header_end*."""
-    lines = data[:header_end].split(_CRLF)
-    method, target, http_version = _parse_request_line(lines[0])
+) -> tuple[RequestReceived, int, bool]:
+    """Validate *data* through *header_end* and build the request."""
+    head = data[:header_end]
+    matched = _HEAD_RE.match(data, 0, header_end + 4)
+    if matched is None or matched.end() != header_end + 4:
+        _reject_malformed_head(head)
+    return _parse_validated_head(head, max_headers=max_headers)
+
+
+def _parse_validated_head(head: bytes, *, max_headers: int) -> tuple[RequestReceived, int, bool]:
+    """Build the request from a head that already passed the block regex."""
+    lines = head.split(_CRLF)
+    first_line = lines[0]
+    sp1 = first_line.find(_SPACE)
+    sp2 = first_line.find(_SPACE, sp1 + 1)
+    method = first_line[:sp1]
+    target = first_line[sp1 + 1 : sp2]
+    http_version = _HTTP_1_1 if first_line[sp2 + 1 :] == b"HTTP/1.1" else _HTTP_1_0
 
     headers: list[tuple[bytes, bytes]] = []
     headers_append = headers.append
     content_length = -1
-    transfer_values: list[bytes] = []
+    transfer_encoding: bytes | None = None
+    transfer_count = 0
     host_count = 0
 
     for line in lines[1:]:
@@ -150,55 +207,18 @@ def _parse_complete_head(
                 code="POUNCE_PARSE_TOO_MANY_HEADERS",
                 hint=f"Increase max_headers (current: {max_headers}).",
             )
-        if not line:
-            raise ParseError(
-                "Malformed header line",
-                code="POUNCE_PARSE_BAD_HEADER_LINE",
-            )
-        first = line[0]
-        if first == 0x20 or first == 0x09:
-            raise ParseError(
-                "Obsolete folded header line",
-                code="POUNCE_PARSE_OBS_FOLD",
-                hint="Unfold the header; obs-fold is obsolete in RFC 9112.",
-            )
-        if b"\r" in line or b"\n" in line:
-            raise ParseError(
-                "Bare CR or LF in header block",
-                code="POUNCE_PARSE_BAD_LINE_ENDING",
-            )
-
         name, sep, value = line.partition(_COLON_SPACE)
         if not sep:
-            name, sep, value = line.partition(_COLON)
-            if not sep:
-                raise ParseError(
-                    "Header line missing colon",
-                    code="POUNCE_PARSE_BAD_HEADER_LINE",
-                )
-            if name.endswith((_SPACE, b"\t")):
-                raise ParseError(
-                    "Whitespace before header colon",
-                    code="POUNCE_PARSE_BAD_HEADER_NAME",
-                )
+            name, _sep, value = line.partition(_COLON)
             value = value.lstrip(b" \t")
-
-        if not name or name.translate(None, _TCHAR_BYTES):
-            raise ParseError("Invalid header name", code="POUNCE_PARSE_BAD_HEADER_NAME")
-
         if value.endswith((b" ", b"\t")):
             value = value.rstrip(b" \t")
-        if value.translate(None, _VALUE_OK):
-            raise ParseError(
-                "Invalid characters in header value",
-                code="POUNCE_PARSE_BAD_HEADER_VALUE",
-            )
-
         name_lower = name.lower()
         if name_lower == _CONTENT_LENGTH:
             content_length = _parse_content_length(value, content_length)
         elif name_lower == _TRANSFER_ENCODING:
-            transfer_values.append(value)
+            transfer_count += 1
+            transfer_encoding = value
         elif name_lower == _HOST:
             host_count += 1
             if host_count > 1:
@@ -216,7 +236,7 @@ def _parse_complete_head(
         )
 
     chunked = False
-    if transfer_values:
+    if transfer_count:
         if content_length >= 0:
             raise ParseError(
                 "Content-Length with Transfer-Encoding",
@@ -225,7 +245,11 @@ def _parse_complete_head(
             )
         # h11 only accepts a single Transfer-Encoding: chunked. Match that
         # framing so an accepted head can still be decoded on the async path.
-        if len(transfer_values) != 1 or transfer_values[0].strip().lower() != _CHUNKED:
+        if (
+            transfer_count != 1
+            or transfer_encoding is None
+            or transfer_encoding.strip().lower() != _CHUNKED
+        ):
             raise ParseError(
                 "Transfer-Encoding final coding is not chunked",
                 code="POUNCE_PARSE_BAD_TRANSFER_ENCODING",
@@ -233,27 +257,37 @@ def _parse_complete_head(
             )
         chunked = True
 
-    request = RequestReceived(
-        method=method,
-        target=target,
-        headers=tuple(headers),
-        http_version=http_version,
-    )
-    return ParsedRequestHead(
-        request=request,
-        header_end=header_end,
-        content_length=content_length,
-        chunked=chunked,
+    return (
+        RequestReceived(
+            method=method,
+            target=target,
+            headers=tuple(headers),
+            http_version=http_version,
+        ),
+        content_length,
+        chunked,
     )
 
 
-def _parse_request_line(first_line: bytes) -> tuple[bytes, bytes, str]:
-    """Split and validate ``METHOD SP target SP HTTP/1.x``."""
-    if b"\r" in first_line or b"\n" in first_line:
+def _reject_malformed_head(head: bytes) -> None:
+    """Raise the specific parse error for a head that failed the block regex."""
+    if not _crlf_block_ok(head):
         raise ParseError(
-            "Malformed request line",
-            code="POUNCE_PARSE_MALFORMED_REQUEST_LINE",
+            "Bare CR or LF in header block",
+            code="POUNCE_PARSE_BAD_LINE_ENDING",
         )
+    lines = head.split(_CRLF)
+    _reject_request_line(lines[0])
+    for line in lines[1:]:
+        _reject_header_line(line)
+    raise ParseError(
+        "Malformed request head",
+        code="POUNCE_PARSE_MALFORMED_REQUEST_LINE",
+    )
+
+
+def _reject_request_line(first_line: bytes) -> None:
+    """Raise when the request line is the reason the block regex failed."""
     sp1 = first_line.find(_SPACE)
     if sp1 == -1:
         raise ParseError(
@@ -280,12 +314,51 @@ def _parse_request_line(first_line: bytes) -> tuple[bytes, bytes, str]:
         )
 
     version_part = first_line[sp2 + 1 :]
-    if version_part == b"HTTP/1.1":
-        return method, target, _HTTP_1_1
-    if version_part == b"HTTP/1.0":
-        return method, target, _HTTP_1_0
-    raise ParseError(
-        "Unsupported HTTP version",
-        code="POUNCE_PARSE_BAD_VERSION",
-        hint="Pounce supports HTTP/1.0 and HTTP/1.1 on this listener.",
-    )
+    if version_part not in (b"HTTP/1.1", b"HTTP/1.0"):
+        raise ParseError(
+            "Unsupported HTTP version",
+            code="POUNCE_PARSE_BAD_VERSION",
+            hint="Pounce supports HTTP/1.0 and HTTP/1.1 on this listener.",
+        )
+
+
+def _reject_header_line(line: bytes) -> None:
+    """Raise when *line* is the reason the block regex failed."""
+    if not line:
+        raise ParseError(
+            "Malformed header line",
+            code="POUNCE_PARSE_BAD_HEADER_LINE",
+        )
+    first = line[0]
+    if first == 0x20 or first == 0x09:
+        raise ParseError(
+            "Obsolete folded header line",
+            code="POUNCE_PARSE_OBS_FOLD",
+            hint="Unfold the header; obs-fold is obsolete in RFC 9112.",
+        )
+
+    name, sep, value = line.partition(_COLON_SPACE)
+    if not sep:
+        name, sep, value = line.partition(_COLON)
+        if not sep:
+            raise ParseError(
+                "Header line missing colon",
+                code="POUNCE_PARSE_BAD_HEADER_LINE",
+            )
+        if name.endswith((_SPACE, b"\t")):
+            raise ParseError(
+                "Whitespace before header colon",
+                code="POUNCE_PARSE_BAD_HEADER_NAME",
+            )
+        value = value.lstrip(b" \t")
+
+    if not name or name.translate(None, _TCHAR_BYTES):
+        raise ParseError("Invalid header name", code="POUNCE_PARSE_BAD_HEADER_NAME")
+
+    if value.endswith((b" ", b"\t")):
+        value = value.rstrip(b" \t")
+    if value.translate(None, _VALUE_OK):
+        raise ParseError(
+            "Invalid characters in header value",
+            code="POUNCE_PARSE_BAD_HEADER_VALUE",
+        )

@@ -11,7 +11,7 @@ from typing import Final
 
 from pounce._errors import ParseError
 from pounce.protocols._base import RequestReceived
-from pounce.protocols.h1_parse import DEFAULT_MAX_HEADERS, parse_request_head
+from pounce.protocols.h1_parse import DEFAULT_MAX_HEADERS, read_request_head
 
 # Historical sync-parser default; ServerConfig.max_header_size is 64 KiB
 # and the worker always passes the configured value.
@@ -42,7 +42,7 @@ def parse_request(
     allowing leftover data to be carried forward for pipelining.
     The *chunked* flag indicates Transfer-Encoding: chunked was present.
     """
-    parsed = parse_request_head(
+    parsed = read_request_head(
         buf,
         length,
         max_headers=max_headers,
@@ -51,11 +51,12 @@ def parse_request(
     if parsed is None:
         return (None, b"", 0, False)
 
-    body_start = parsed.header_end + 4
-    if parsed.chunked:
+    request, header_end, content_length, chunked = parsed
+    body_start = header_end + 4
+    if chunked:
         body_length = 0
-    elif parsed.content_length >= 0:
-        body_length = parsed.content_length
+    elif content_length >= 0:
+        body_length = content_length
     else:
         body_length = 0
 
@@ -64,4 +65,4 @@ def parse_request(
         return (None, b"", 0, False)
 
     body = bytes(buf[body_start : body_start + body_length]) if body_length > 0 else b""
-    return (parsed.request, body, consumed, parsed.chunked)
+    return (request, body, consumed, chunked)
