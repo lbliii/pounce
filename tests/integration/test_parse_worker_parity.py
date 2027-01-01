@@ -160,6 +160,58 @@ def test_cl_te_smuggling_rejected_on_every_worker(server_kwargs: dict[str, objec
 
 
 @pytest.mark.parametrize("server_kwargs", _WORKER_CASES)
+@pytest.mark.parametrize(
+    ("content_length", "body"),
+    [
+        (b"+5", b"hello"),
+        (b"1_0", b"0123456789"),
+        (b"+0", b""),
+        (b"-0", b""),
+    ],
+)
+def test_non_digit_content_length_rejected_on_every_worker(
+    server_kwargs: dict[str, object],
+    content_length: bytes,
+    body: bytes,
+) -> None:
+    raw = (
+        b"POST / HTTP/1.1\r\n"
+        b"Host: localhost\r\n"
+        b"Content-Length: " + content_length + b"\r\n"
+        b"\r\n" + body
+    )
+    with _serve(_ok_app, **server_kwargs) as addr:
+        response, closed = _exchange(addr, raw)
+
+    assert response.startswith(b"HTTP/1.1 400"), response[:80]
+    code = _header_value(response, b"x-pounce-error-code")
+    assert code in {
+        b"POUNCE_PARSE_BAD_CONTENT_LENGTH",
+        b"POUNCE_PARSE_NEGATIVE_CONTENT_LENGTH",
+        b"POUNCE_PARSE_H11_REJECTED",
+    }, response
+    assert closed, "invalid Content-Length rejection must close the connection"
+
+
+@pytest.mark.parametrize("server_kwargs", _WORKER_CASES)
+def test_ows_padded_content_length_accepted_on_every_worker(
+    server_kwargs: dict[str, object],
+) -> None:
+    raw = (
+        b"POST / HTTP/1.1\r\n"
+        b"Host: localhost\r\n"
+        b"Content-Length:  5 \r\n"
+        b"Connection: close\r\n"
+        b"\r\n"
+        b"hello"
+    )
+    with _serve(_ok_app, **server_kwargs) as addr:
+        response, _closed = _exchange(addr, raw)
+
+    assert response.startswith(b"HTTP/1.1 200"), response[:80]
+
+
+@pytest.mark.parametrize("server_kwargs", _WORKER_CASES)
 def test_too_many_headers_rejected_on_every_worker(server_kwargs: dict[str, object]) -> None:
     # Host + 150 extra fields = 151 headers, above the default max_headers=100.
     raw = _many_headers_request(150)

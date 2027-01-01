@@ -19,6 +19,7 @@ from pounce._proxy import apply_proxy_headers
 from pounce._request_id import extract_or_generate
 from pounce.protocols._base import RequestReceived
 from pounce.protocols.h1 import H1Protocol
+from pounce.protocols.h1_policy import _validate_parsed_headers
 
 
 class TestContentLengthTransferEncodingConflict:
@@ -97,6 +98,73 @@ class TestContentLengthTransferEncodingConflict:
         raw = b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nhello"
         events = proto.receive_data(raw)
         assert any(isinstance(e, RequestReceived) for e in events)
+
+
+_STRICT_CL_REJECT = (
+    b"+5",
+    b"1_0",
+    b"+0",
+    b"5_0",
+    b"5 0",
+)
+_STRICT_CL_NEGATIVE = (b"-5", b"-0", b" -5 ")
+
+
+class TestStrictContentLength:
+    """Content-Length must be 1*DIGIT (RFC 9110 §8.6), not Python int() syntax."""
+
+    @pytest.mark.parametrize("value", _STRICT_CL_REJECT)
+    def test_policy_rejects_non_digit_content_length(self, value: bytes) -> None:
+        headers = [(b"host", b"localhost"), (b"content-length", value)]
+        with pytest.raises(ParseError, match="Invalid Content-Length") as exc:
+            _validate_parsed_headers(headers, max_headers=100)
+        assert exc.value.code == "POUNCE_PARSE_BAD_CONTENT_LENGTH"
+
+    @pytest.mark.parametrize("value", _STRICT_CL_NEGATIVE)
+    def test_policy_keeps_negative_code_for_minus_digits(self, value: bytes) -> None:
+        headers = [(b"host", b"localhost"), (b"content-length", value)]
+        with pytest.raises(ParseError, match="Negative Content-Length") as exc:
+            _validate_parsed_headers(headers, max_headers=100)
+        assert exc.value.code == "POUNCE_PARSE_NEGATIVE_CONTENT_LENGTH"
+
+    @pytest.mark.parametrize("value", [b"0", b"5", b"05", b" 5 ", b"5 ", b"\t5"])
+    def test_policy_accepts_ascii_digits(self, value: bytes) -> None:
+        headers = [(b"host", b"localhost"), (b"content-length", value)]
+        content_length, chunked = _validate_parsed_headers(headers, max_headers=100)
+        assert content_length == int(value.strip())
+        assert chunked is False
+
+    @pytest.mark.parametrize("value", [*_STRICT_CL_REJECT, b"-5", b"-0"])
+    def test_fast_parser_rejects_non_digit_content_length(self, value: bytes) -> None:
+        raw = (
+            b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: "
+            + value
+            + b"\r\n\r\nhellohello"
+        )
+        with pytest.raises(FastParseError) as exc:
+            parse_request(memoryview(raw), len(raw), max_headers=100)
+        if value in {b"-5", b"-0"}:
+            assert exc.value.code == "POUNCE_PARSE_NEGATIVE_CONTENT_LENGTH"
+        else:
+            assert exc.value.code == "POUNCE_PARSE_BAD_CONTENT_LENGTH"
+
+    def test_fast_parser_accepts_ows_padded_digits(self) -> None:
+        raw = b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length:  5 \r\n\r\nhello"
+        request, body, consumed, chunked = parse_request(memoryview(raw), len(raw))
+        assert request is not None
+        assert body == b"hello"
+        assert consumed == len(raw)
+        assert chunked is False
+
+    @pytest.mark.parametrize("value", [b"+5", b"1_0", b"+0", b"-0", b"-5"])
+    def test_h1_protocol_rejects_non_digit_content_length(self, value: bytes) -> None:
+        raw = (
+            b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: "
+            + value
+            + b"\r\n\r\nhellohello"
+        )
+        with pytest.raises(ParseError):
+            H1Protocol().receive_data(raw)
 
     def test_te_te_obfuscation_rejected(self):
         """TE.TE: Multiple Transfer-Encoding headers are rejected.
