@@ -31,7 +31,7 @@ from pounce._compression import (
 from pounce._cpu_affinity import maybe_pin_worker
 from pounce._dictionary_endpoint import use_as_dictionary_headers
 from pounce._drain import write_drain_response_sync
-from pounce._fast_h1 import ParseError
+from pounce._errors import ParseError
 from pounce._fast_h1 import parse_request as _fast_parse
 from pounce._request_pipeline import (
     BuiltinResponse,
@@ -129,7 +129,7 @@ def _wants_100_continue(header_block: bytes) -> bool:
     blank-line terminator. Each CRLF-delimited line is checked so that an
     ``expect:`` substring inside the request target or another header value
     cannot trigger a false match; full header validation still happens in
-    ``_fast_h1.parse_request``.
+    ``h1_parse.parse_request_head``.
     """
     for line in header_block.split(b"\r\n"):
         name, sep, value = line.partition(b":")
@@ -142,7 +142,7 @@ class _RequestMeta:
     """Pre-extracted header values from a single pass over request headers.
 
     All fields populated by ``_classify_request()`` — avoids redundant
-    linear scans per request.  Header names from ``_fast_h1`` are already
+    linear scans per request.  Header names from ``h1_parse`` are already
     lowered, so no ``.lower()`` is needed on names.
     """
 
@@ -167,7 +167,7 @@ def _classify_request(request: RequestReceived) -> _RequestMeta:
 
     Replaces separate calls to ``_wants_close``, ``_is_websocket_upgrade``,
     and ``get_header(accept-encoding)``.
-    Header names are already lowered by ``_fast_h1.parse_request``.
+    Header names are already lowered by ``h1_parse.parse_request_head``.
     """
     meta = _RequestMeta()
     has_upgrade_conn = False
@@ -175,7 +175,7 @@ def _classify_request(request: RequestReceived) -> _RequestMeta:
     has_connection_header = False
 
     for name, value in request.headers:
-        # Names pre-lowered by _fast_h1.parse_request — compare directly
+        # Names pre-lowered by h1_parse.parse_request_head — compare directly
         if name == b"connection":
             has_connection_header = True
             val_lower = value.lower()

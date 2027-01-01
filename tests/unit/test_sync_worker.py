@@ -141,7 +141,9 @@ def _build_http_request(
     body: bytes = b"",
 ) -> bytes:
     """Build a raw HTTP request as bytes."""
-    hdrs = headers or {}
+    hdrs = dict(headers or {})
+    if http_version == "1.1" and "host" not in {k.lower() for k in hdrs}:
+        hdrs = {"Host": "localhost", **hdrs}
     lines = [f"{method} {path} HTTP/{http_version}"]
     for name, value in hdrs.items():
         lines.append(f"{name}: {value}")

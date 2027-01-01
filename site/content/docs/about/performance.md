@@ -128,13 +128,14 @@ Sync workers scan the HTTP/1.1 request head in Python with `bytes.find()`.
 A parser microbenchmark isolates that work. The tables above also include
 the application, scheduling and network I/O.
 
-The fast parser has explicit tests for:
+The shared request-head parser has explicit tests for:
 - Method token validation
-- Header size limit (16 KB)
-- Null byte and control character injection detection
-- Duplicate Content-Length rejection (request smuggling vector)
-- Content-Length + Transfer-Encoding conflict detection (RFC 7230 section 3.3.3)
-- Negative or non-numeric Content-Length rejection
+- Header size and header count limits
+- Control character rejection in targets and header values
+- Duplicate Content-Length and duplicate Host rejection
+- Content-Length + Transfer-Encoding conflict detection
+- Content-Length values that are not `1*DIGIT`
+- Missing HTTP/1.1 Host, obs-fold, and colon-less header lines
 
 ## Streaming-First Design
 
@@ -187,10 +188,10 @@ This appears directly in browser DevTools (Network tab → Timing), enabling zer
 
 ## HTTP Parsing
 
-Pounce uses two HTTP/1.1 parser paths: `_fast_h1` for sync workers and h11 for
-async workers. Both are pure Python and designed for free-threading use. The fast parser
-handles the common request-head path; chunked body decoding, obs-fold, and
-trailer headers fall through to h11 or the async pool.
+Pounce uses one HTTP/1.1 request-head parser (`pounce.protocols.h1_parse`) on
+sync and async workers. The parser is pure Python and designed for
+free-threading use. Chunked body decoding stays on h11 for async workers;
+the sync worker still rejects chunked bodies.
 
 ## CPU Affinity (Linux)
 

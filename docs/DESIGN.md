@@ -4,7 +4,7 @@ Pounce is an ASGI server with a CLI, so "design" means request parsing, response
 
 ## Request handling
 
-- Async workers use h11 for HTTP/1.1; sync workers use Pounce's built-in parser (_fast_h1.py) (README.md).
+- Every HTTP/1.1 worker parses request heads with `pounce.protocols.h1_parse`. h11 still frames request bodies and serializes responses.
 - `workers=1` runs one async worker; multiple workers on free-threaded Python run sync workers in threads (README.md).
 - Rejections carry an `x-pounce-error-code` header such as POUNCE_PARSE_H11_REJECTED, POUNCE_LIMIT_REQUEST_TOO_LARGE, or POUNCE_TIMEOUT_REQUEST_BODY (observed on e6eca95).
 

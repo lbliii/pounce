@@ -73,8 +73,8 @@ Exit code 0 means every deterministic check passed. Then apply the persona's cri
 
 ## Gotchas
 
-- `workers=1` always runs the single async worker (h11), even with `--worker-mode sync`. Thread (sync) workers need `--workers 2` or more on free-threaded Python.
-- The async worker and the sync thread workers enforce some limits differently: the sync parser rejects CL+TE with POUNCE_PARSE_SMUGGLING_CL_TE and more than max_headers with POUNCE_PARSE_TOO_MANY_HEADERS; the async worker accepts a request with 151 headers and frames CL+TE as chunked.
+- `workers=1` always runs the single async worker, even with `--worker-mode sync`. Thread (sync) workers need `--workers 2` or more on free-threaded Python.
+- Every worker parses HTTP/1.1 request heads with `h1_parse`. CL+TE is rejected with POUNCE_PARSE_SMUGGLING_CL_TE and more than max_headers is rejected with POUNCE_PARSE_TOO_MANY_HEADERS on both async and sync workers.
 - `pounce check` exits 1 when it prints [FAIL] (observed on e6eca95).
 - A second SIGTERM during drain forces an immediate exit; the helper sends only one.
 - Reload watches source extensions; changing a data file the app reads does not reload it.

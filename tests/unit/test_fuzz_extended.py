@@ -43,7 +43,11 @@ _HEADER_NAME = st.text(
 ).map(lambda s: s.encode("ascii"))
 
 _HEADER_VALUE = st.text(
-    alphabet=string.printable.replace("\r", "").replace("\n", "").replace("\x00", ""),
+    alphabet="".join(
+        ch
+        for ch in string.printable
+        if ch not in "\r\n\x00" and (ch == "\t" or ord(ch) >= 32) and ord(ch) != 127
+    ),
     min_size=0,
     max_size=100,
 ).map(lambda s: s.encode("ascii", errors="replace"))

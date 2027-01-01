@@ -85,9 +85,11 @@ This protection applies to both HTTP/1.1 and HTTP/2 responses.
 
 HTTP request smuggling exploits ambiguities when `Content-Length` and `Transfer-Encoding` headers conflict. Pounce rejects requests that carry both headers (`POUNCE_PARSE_SMUGGLING_CL_TE`) on the async and sync workers. The parsers also:
 
-- **Reject duplicate `Content-Length` headers** with different values
-- **Reject obfuscated `Transfer-Encoding`** variants (e.g. `Transfer-Encoding: chunked, identity`)
-- **Reject null bytes** in header values
+- **Reject duplicate `Content-Length` headers**
+- **Reject `Content-Length` that is not `1*DIGIT`**
+- **Reject obfuscated `Transfer-Encoding`** variants whose final coding is not `chunked`
+- **Reject CTL bytes** (other than HTAB) in header values
+- **Reject header lines with no colon, obs-fold, and missing HTTP/1.1 Host**
 - **Enforce `max_headers` and `max_header_size`** on both worker paths
 
 Because Pounce is not an intermediary (it's the terminal server), desynchronisation attacks are not applicable.
@@ -142,7 +144,7 @@ HTTP status codes 204 (No Content) and 304 (Not Modified) must not carry a messa
 |---|---|---|
 | Proxy header validation | Bridge | `trusted_hosts` |
 | CRLF header injection | Bridge | None (always on) |
-| Request smuggling prevention | Protocol (h11) | None (always on) |
+| Request smuggling prevention | Protocol (`h1_parse`) | None (always on) |
 | Slowloris protection | Worker | `header_timeout` (default: 10s) |
 | Connection backpressure | Worker | `max_connections` (default: 10,000) |
 | Streaming body limits | Worker | `max_request_size` (default: 1 MB) |

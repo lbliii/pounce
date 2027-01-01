@@ -162,11 +162,12 @@ The bridge is per-request — created and destroyed within a single connection h
 | `supervisor.py` | Supervisor | Worker spawn/monitor |
 | `worker.py` | Worker | asyncio loop, request handling |
 | `config.py` | Shared | Frozen `ServerConfig` |
-| `protocols/h1.py` | Protocol | HTTP/1.1 via h11 |
+| `protocols/h1_parse.py` | Protocol | Shared HTTP/1.1 request-head parser |
+| `protocols/h1.py` | Protocol | HTTP/1.1 body framing and responses via h11 |
 | `protocols/h2.py` | Protocol | HTTP/2 via h2 |
 | `protocols/h3.py` | Protocol | HTTP/3 via bengal-zoomies |
 | `protocols/ws.py` | Protocol | WebSocket via wsproto |
-| `_fast_h1.py` | Protocol | Fast H1 parser for sync workers |
+| `_fast_h1.py` | Protocol | Sync-worker complete-request helper around `h1_parse` |
 | `asgi/bridge.py` | Bridge | HTTP ASGI scope/receive/send |
 | `asgi/h2_bridge.py` | Bridge | HTTP/2 ASGI bridge |
 | `asgi/ws_bridge.py` | Bridge | WebSocket ASGI bridge |

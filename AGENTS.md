@@ -13,7 +13,7 @@
 
 - Runtime dependencies are only h11 and milo-cli. h2, ws, tls, and h3 stay extras.
 - Import owner is the second dotted segment. `pounce._x` and `pounce.protocols` are different owners; crossings stay in `scripts/internal_import_baseline.json`.
-- Sync worker and `_fast_h1.py` are latency-critical. Benchmark parser, framing, and sync-worker edits.
+- Sync worker and `h1_parse.py` are latency-critical. Benchmark parser, framing, and sync-worker edits.
 - No silent except, new type: ignore, or new S110. Every PounceError raise needs a literal POUNCE_* code.
 - Stop before changing public CLI, ServerConfig, worker lifecycle, TLS trust, or proxy host/scheme rules.
 - Nested maps carry the local invariant. Machine checks behind `make preflight` are in `.stewards/manifest.toml`.

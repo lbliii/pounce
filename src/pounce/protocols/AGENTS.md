@@ -1,7 +1,7 @@
 <!-- generated from .stewards/manifest.toml — edit the manifest, not this file -->
 
 # protocols
-Owns `src/pounce/protocols/` plus `_fast_h1.py`, `_h2_handler.py`, `_h3_handler.py`, and `_ws_handler.py`.
+Owns `src/pounce/protocols/` plus `_fast_h1.py`, `_h2_handler.py`, `_h3_handler.py`, and `_ws_handler.py`. Request heads use `h1_parse.py`.
 
 ## Invariants
 

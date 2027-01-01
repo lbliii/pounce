@@ -132,9 +132,41 @@ listener.
 **Do:** use HTTP/1.0 or HTTP/1.1. Enable HTTP/2 via TLS ALPN if needed.
 
 ### POUNCE_PARSE_BAD_HEADER_NAME
-A header field-name contains bytes outside the token charset.
+A header field-name contains bytes outside the token charset, or whitespace
+appears between the field name and the colon.
 **Cause:** junk bytes between headers, a client emitting spaces in names.
 **Do:** fix the client.
+
+### POUNCE_PARSE_BAD_HEADER_LINE
+A header line has no colon, or the header block contains an empty line
+before the terminator.
+**Cause:** a client that is not speaking HTTP/1.1, or a truncated proxy hop.
+**Do:** fix the client; pounce no longer skips colon-less header lines.
+
+### POUNCE_PARSE_BAD_HEADER_VALUE
+A header field value contains a CTL byte other than HTAB.
+**Cause:** binary data or control characters in a header value.
+**Do:** encode or strip the control bytes on the client.
+
+### POUNCE_PARSE_OBS_FOLD
+A header line starts with SP or HTAB (obsolete line folding).
+**Cause:** a legacy client or intermediary that still emits obs-fold.
+**Do:** unfold the header onto one line (RFC 9112 §5.2).
+
+### POUNCE_PARSE_BAD_LINE_ENDING
+The header block contains a bare CR or bare LF.
+**Cause:** mixed or non-CRLF line endings.
+**Do:** send CRLF line endings only.
+
+### POUNCE_PARSE_MISSING_HOST
+An HTTP/1.1 request has no Host header. RFC 9112 §3.2 requires one.
+**Cause:** a client that omitted Host.
+**Do:** send exactly one Host header.
+
+### POUNCE_PARSE_BAD_TRANSFER_ENCODING
+Transfer-Encoding is present and the final coding is not chunked.
+**Cause:** identity, gzip, or another coding without a trailing chunked.
+**Do:** use `Transfer-Encoding: chunked` as the final coding, or send Content-Length.
 
 ### POUNCE_PARSE_DUPLICATE_CONTENT_LENGTH
 The request carried more than one `Content-Length` header.
@@ -148,8 +180,8 @@ is a request-smuggling / routing-desync vector for host-based routing.
 **Do:** pounce always rejects (both worker paths). Investigate the upstream.
 
 ### POUNCE_PARSE_BAD_CONTENT_LENGTH
-`Content-Length` is not a valid non-negative integer.
-**Cause:** client bug; whitespace, hex, or signed values in the header.
+`Content-Length` is not `1*DIGIT` after optional leading or trailing whitespace.
+**Cause:** client bug; hex, signs, underscores, or other non-digit values.
 **Do:** fix the client.
 
 ### POUNCE_PARSE_NEGATIVE_CONTENT_LENGTH
@@ -174,9 +206,9 @@ Header count exceeded `max_headers` (default 100).
 **Do:** raise `max_headers` if legitimate; otherwise block upstream.
 
 ### POUNCE_PARSE_H11_REJECTED
-Fallback parser (`h11`) rejected the request. Emitted when the sync fast
-parser is disabled and h11 returned a protocol error.
-**Cause:** protocol violations not caught by pounce's fast parser.
+h11 rejected request-body framing or another post-head protocol event.
+Request heads themselves are parsed by pounce, not h11.
+**Cause:** invalid chunked body bytes, or an h11 state error after the head.
 **Do:** attach the traceback; we may add a more specific code.
 
 ### POUNCE_PARSE_CHUNKED_UNSUPPORTED

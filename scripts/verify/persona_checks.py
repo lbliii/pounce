@@ -892,37 +892,19 @@ def persona_security(rep: Report) -> None:
                 )
                 resp, _, _ = raw_request(port, many_headers)
                 code = status_of(resp)
-                if mode == "sync-threads":
-                    rep.check(
-                        f"{mode}: 151 headers exceed max_headers and are rejected",
-                        code == 400,
-                        f"{code} {error_code(resp)}",
-                    )
-                else:
-                    rep.check(
-                        f"{mode}: 151 headers are handled without a server error",
-                        code in (200, 400, 431),
-                        f"{code} {error_code(resp)}",
-                    )
-                    if code == 200:
-                        rep.notes.append(
-                            "async worker accepted a request with 151 headers (default max_headers is 100); "
-                            "max_headers is enforced by the sync worker parser (_fast_h1.py)."
-                        )
+                rep.check(
+                    f"{mode}: 151 headers exceed max_headers and are rejected",
+                    code == 400,
+                    f"{code} {error_code(resp)}",
+                )
                 resp, _, _ = raw_request(port, cl_te)
                 code = status_of(resp)
                 count = resp.count(b"HTTP/1.1 ")
-                ok = code == 400 if mode == "sync-threads" else code in (200, 400) and code < 500
                 rep.check(
-                    f"{mode}: Content-Length plus Transfer-Encoding is rejected or framed safely",
-                    ok,
+                    f"{mode}: Content-Length plus Transfer-Encoding is rejected",
+                    code == 400,
                     f"{code} {error_code(resp)}, {count} response(s)",
                 )
-                if mode == "async" and code == 200:
-                    rep.notes.append(
-                        f"async worker answered CL+TE with 200 and {count} response(s): h11 uses chunked framing "
-                        "(tests/unit/test_security.py documents TE winning), so the trailing GET is a pipelined request."
-                    )
 
                 drip = [(b"GET / HTTP/1.1\r\nHost: x\r\nX-Drip: a", 0.0)]
                 resp, secs, closed = raw_request(port, b"", wait=15.0, drip=drip, limit=15)

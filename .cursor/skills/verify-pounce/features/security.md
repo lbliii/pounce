@@ -24,6 +24,6 @@ PYTHON_GIL=0 uv run --no-sync python scripts/verify/persona_checks.py security
 
 ## Gotchas
 
-- The async worker accepts 151 headers although the default max_headers is 100; the sync parser rejects them with POUNCE_PARSE_TOO_MANY_HEADERS.
-- The async worker frames CL+TE as chunked (documented in tests/unit/test_security.py); the sync parser rejects it with POUNCE_PARSE_SMUGGLING_CL_TE.
+- Every worker rejects more than max_headers with POUNCE_PARSE_TOO_MANY_HEADERS.
+- Every worker rejects Content-Length plus Transfer-Encoding with POUNCE_PARSE_SMUGGLING_CL_TE.
 - static_follow_symlinks defaults to false, so symlinks out of a mount return 404.
